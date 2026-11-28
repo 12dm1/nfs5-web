@@ -15,7 +15,7 @@ export const TUNE_PARAMS: TuneParam[] = [
   { group: 'Bloom', key: 'sun', label: 'sun + flares', min: 0, max: 2, step: 0.05, def: 0.3 },
   // HEAD1 projected headlights
   { group: 'Headlights', key: 'hl', label: 'intensity', min: 0, max: 6, step: 0.05, def: 2.45 },
-  { group: 'Headlights', key: 'hlforce', label: 'force (day too)', min: 0, max: 1, step: 0.05, def: 0.1 },
+  { group: 'Headlights', key: 'hlforce', label: 'by day (strength)', min: 0, max: 1, step: 0.05, def: 0.1 },
   { group: 'Headlights', key: 'hlrange', label: 'range m', min: 5, max: 120, step: 1, def: 32 },
   { group: 'Headlights', key: 'hlwidth', label: 'spread', min: 0.05, max: 1.2, step: 0.01, def: 0.79 },
   { group: 'Headlights', key: 'hlvert', label: 'vertical spread', min: 0.005, max: 0.2, step: 0.001, def: 0.136 },
