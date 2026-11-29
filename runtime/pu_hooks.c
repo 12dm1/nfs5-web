@@ -57,8 +57,11 @@ void pu_fe_begin_view(CPU *c);
 void pu_text_tile(CPU *c);
 void pu_fe_capture(CPU *c);
 void r_capture_sun(int on) __attribute__((weak));
+void pur_hook(CPU *c, uint32_t ip);
 int pu_hook(CPU *c, uint32_t ip){
     switch (ip){
+    case 0x4ED1D9u: case 0x4ED279u: case 0x4AAF2Cu: case 0x4AB00Eu: case 0x4A8D68u:
+        pur_hook(c, ip); return 1;                    /* PUR-W Hot Pursuit (runtime/pu_pur.c) */
     case 0x415C6Eu: pu_loop_stat(c); pu_cars_monitor(); return 1;
     case 0x4B4DBBu: case 0x4B6AC3u: case 0x413E8Bu: case 0x414002u: case 0x414699u: case 0x413DD1u:
         pu_cars_setup_hook(ip); return 1;             /* CARS1: the moved carInfo follows the setup block */

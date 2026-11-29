@@ -159,3 +159,13 @@
 004ED38B  09            10                #   + cops + traffic <= 16 (was 9)
 004ED38F  09            10                #   the clamp value
 005372C7  0F85BA000000  909090909090      # MOUSE_getstate (mouse.c, 005372A0): always the window-cursor branch. The race's pause menu switches the access mode to DirectInput (relative deltas) and the menus keep it; the page's cursor is absolute (touch taps), so the DI branch made taps drag the cursor
+# PUR-W Hot Pursuit (runtime/pu_pur.c, runtime/ext/pur_*.cpp; the PC mod's pursuit_fx / race_cars8 / hot_pursuit_menu)
+004AAF28  02          00                # siren start: and eax,2 -> 0, slot 6 always (siren_safe; hook 004AAF2C puts the slot)
+004AB00A  02          00                # siren replay: and edx,2 -> 0 (hook 004AB00E)
+004ED19F  0F85E1000000  909090909090    # the cops of a race setup also outside mode 0; the pursuit bit still decides (NET2)
+004ED27B  04          10                # cop loop: cmp ebx,4 -> 10h; hook 004ED279 ends it at the race's cop count
+00433155  8B0CAD2C8E5E00  8BC80F1F440000  # minimap blip: the car itself, not the racer list at its car index (PUR9a)
+00405B0A  02          03                # active-cop permit: 5 cops with 2+ racers, was 4 (PUR9a)
+004D4FB3  48935D00    002F6E00          # after a Quick Race the frontend reopens the screen named at 006E2F00:
+004D4FCB  48935D00    002F6E00          #   "quickrace", or "hotpursuit" after a Hot Pursuit (three immediates of
+004D4FD5  48935D00    002F6E00          #   a std::string built from 005D9348)

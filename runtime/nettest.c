@@ -395,7 +395,10 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
         command(c, fe, "SETNAMETHENBACK"); st = 2; t0 = now_s(); break;
     case 2:
         if (vt != VT_MAIN || in < 3) break;
-        command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, "quickrace", 0); st = 3; t0 = now_s(); break;
+        /* NETTEST_HP=1: the Hot Pursuit entry of the Single Player menu (PUR-W) instead of Quick Race */
+        if (getenv("NETTEST_HP")){ command(c, fe, "SETTYPEHOTPURSUIT"); navigate(c, fe, "hotpursuit", 0); }
+        else { command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, "quickrace", 0); }
+        st = 3; t0 = now_s(); break;
     case 3: {
         if (in < 5) break;
         const int n = getenv("NETTEST_OPP") ? atoi(getenv("NETTEST_OPP")) : 15;
