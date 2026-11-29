@@ -31,6 +31,7 @@ typedef uint32_t DWORD;
 typedef union { struct { uint32_t LowPart; int32_t HighPart; }; long long QuadPart; } LARGE_INTEGER;
 
 extern "C" {
+uint32_t gheap_alloc(int kind, uint32_t size, int zero);
 uint32_t pur_call(uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
 float pur_call_f(uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
 uint32_t pur_esp(void);                 // the guest esp at the current override's entry (its return address)
@@ -131,14 +132,13 @@ inline bool Matches(uint32_t at, const uint8_t *bytes, size_t len) { return memc
 
 // the other PC modules the pursuit asks
 inline bool CameraHooks_Installed() { return true; }
-inline bool NetPursuit_Client() { return false; }
-inline bool NetPursuit_Active() { return false; }
-inline void NetPursuit_AfterBuild() {}
-inline void NetPursuit_LeaveRace() {}
-inline bool NetPursuit_RemoteSiren(int) { return false; }
+bool NetPursuit_Client();            // runtime/ext/pur_net_pursuit.cpp (online hot pursuit)
+bool NetPursuit_Active();
+void NetPursuit_LeaveRace();
+bool NetPursuit_RemoteSiren(int carIdx);
 inline bool RaceCars8_Enabled() { return true; }
 extern "C" int pur_race_mode(void);     // runtime/pu_ext.c: the online race mode (0 none, 1 PvP, 2 PvE, 3 career)
-inline int RaceModes_Current() { return 0; }
+int RaceModes_Current();             // the PC's numbers: 2 = hot pursuit
 
 // config: runtime/ext/pur_config.cpp (the PC dx11z.ini [pursuit] section, env PUR_<key> on top)
 int ReadIniInt(const char *section, const char *key, int def);

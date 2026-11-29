@@ -72,8 +72,12 @@ static void *monitor(void *u){
         if (comms() && !menus && g_inrace == 0 && slot >= 0 && slot < 8){
             g_inrace = 1; LOG("race start received: slot %d, %d members", slot, members());
         }
-        if (g_inrace && slot >= 0 && slot < 8 && getenv("NETTEST_AI"))
-            MR32(CARINFO + (uint32_t)slot * 0x580u + CI_AIDRIVE) = 1;
+        /* AI drives the own car: its dense race index (0065741C), not the slot - with a gap in the slots (a bot left
+         * before the joiner came) slot 3 is car 1 and block 3 another car's (PC NET1 "AIDRIVE at the own car index") */
+        if (g_inrace && slot >= 0 && slot < 8 && getenv("NETTEST_AI")){
+            const uint32_t own = MR32(0x0065741Cu);
+            if (own < 16u) MR32(CARINFO + own * 0x580u + CI_AIDRIVE) = 1;
+        }
         if (now_s() - last < 3.0) continue;
         last = now_s();
         char cars[200]; int o = 0; cars[0] = 0;
@@ -372,7 +376,7 @@ static void host_mode(CPU *c){
             if (r >= 0) set_index(c, t, r);
         }
     }
-    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 2 career */
+    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 2 career, 3 hot pursuit */
     if (!m) return;
     uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL);
     if (pm){ set_index(c, pm, atoi(m)); LOG("race mode %s", m); }

@@ -111,7 +111,7 @@
 # ON1 online race modes (PC mod N1 race_modes.cpp): the MODE combo of the create-game screen carries PvP / PvE / career
 # instead of the netcode mode (COMMSPOSITIONAL 00657408, setup record 0x14). 20 reads that only ask "network race?" read
 # COMM_MODE 00657404 instead; the car-state send gate asks COMM_MODE != 0; the combo's row table moves to 006C1F40
-# (runtime/pu_ext.c writes {900001, 900002, 900003, 0} there, texts from the 004E06D0 override)
+# (runtime/pu_ext.c writes {900001, 900002, 900003, 900004, 0} there; 900004 = hot pursuit, PUR-W, texts from the 004E06D0 override)
 00413985  08746500    04746500
 00414929  08746500    04746500
 00414A17  08746500    04746500

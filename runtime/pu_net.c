@@ -19,6 +19,7 @@ void sub_0055d4d0_orig(CPU *);
 void sub_004a0df0_orig(CPU *);
 void sub_004b4b80_orig(CPU *);
 void sub_0048d6a0_orig(CPU *);
+void pur_net_build(CPU *c); void pur_net_send(CPU *c, uint32_t link); void pur_net_fed(CPU *c, uint32_t car);   /* PUR-W, pu_pur.c */
 
 #define COMMS     0x00628C70u
 #define CARS      CARS_L_CARS      /* CARS1: moved (pu_cars.h) */
@@ -44,6 +45,7 @@ void sub_0055d4d0(CPU *restrict c){
     const uint32_t link = MR32(c->esp + 4), buf = MR32(c->esp + 8), len = MR32(c->esp + 12);
     sub_0055d4d0_orig(c);
     if (g_in_send || len != 0x28 || !buf || MR8(buf) != 0xBE) return;
+    pur_net_send(c, link);                                       /* PUR-W: the creator's cops in an online hot pursuit */
     const uint32_t comms = MR32(COMMS);
     if (!comms || MR32(comms + 0xDC) != 0) return;               /* only the game's creator owns the bots */
     const uint32_t eax = c->eax, now = MR32(SIMTICK), mine = MR32(MYCAR);
@@ -79,6 +81,7 @@ void sub_004a0df0(CPU *restrict c){
     const uint32_t car = MR32(c->esp + 4);
     if (!car){ POP32(c->eip); return; }
     note_fed(car);
+    pur_net_fed(c, car);                                         /* PUR-W: a host bot on a client: remote */
     sub_004a0df0_orig(c);
 }
 
@@ -145,4 +148,5 @@ void sub_0048d6a0(CPU *restrict c){
         }
         fprintf(stderr, "[bots] slot %d (car index %d) -> car %d (%s) colour %08X\n", i, d, g_slot_car[i], model, (unsigned)g_slot_colour[i]);
     }
+    pur_net_build(c);                                            /* PUR-W: the cops of an online hot pursuit */
 }

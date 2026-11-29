@@ -492,7 +492,10 @@ struct HudStyle { int labelFont = 0, valueFont = 0; uint32_t labelArgb = 0xFFB4B
 void GetHudStyle(HudStyle& s, int fallbackFont) {
     s.labelFont = s.valueFont = fallbackFont;
     const int ht = *(const int*)(uintptr_t)kHudTime;
-    if (ht && Rd<uint32_t>(ht, 0) == kHudTimeVt) {
+    // web PUR-W online: a network race does not set up HTime (no time panel; its label colour stays 0 and its font is
+    // the broken one of ON1's "font with no name"), so the block keeps the wrong-way message's font and its own colours
+    const int lab0 = ht && Rd<uint32_t>(ht, 0) == kHudTimeVt ? Rd<int>(ht, 0xC4) : 0;
+    if (lab0 && (Rd<uint32_t>(lab0, 0x24) & 0xFFFFFFu) != 0) {
         const int lab = Rd<int>(ht, 0xC4), val = Rd<int>(ht, 0xC8);
         if (lab && Rd<int>(lab, 0x14)) { s.labelFont = Rd<int>(lab, 0x14); s.labelArgb = Rd<uint32_t>(lab, 0x24) | 0xFF000000u; }
         if (val && Rd<int>(val, 0x14)) { s.valueFont = Rd<int>(val, 0x14); s.valueArgb = Rd<uint32_t>(val, 0x24) | 0xFF000000u; }

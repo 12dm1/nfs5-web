@@ -35,11 +35,42 @@ SND_radio*.bnk (4 languages), FEData/Layouts/singleplayer.lay + HotPursuit.lay. 
 
 Native build: the pursuit stays off (`enter` in pu_pur.c), the static patches keep the stock behaviour there (4 cops, slot 6).
 
+## Online (user 2026-11-29: "do the pursuit online")
+
+The PC's NET2 (`net_pursuit.cpp`) in `runtime/ext/pur_net_pursuit.cpp`:
+- MODE combo row 3 "Hot pursuit" on the create-game screen (`runtime/pu_ext.c` row table 006C1F40, now 4 rows);
+  `web/online/netgather.mjs` RACE_MODE_PURSUIT = 3 fills the racers up to 3 with bots (as the PC server.js).
+- Every client appends the same cops at the network race build (`0048D6A0` from 004B5051, `runtime/pu_net.c` after its
+  bot-car fixes): the track's cop list (German / French by country), a clean cop setup block (built in code from the PC's
+  dumped template: class 8, GEOMCONFIG FF), NUMCARS += cops (up to 5), COPS 1, RACE_TYPE 1.
+- The creator (slot 0) runs them and sends one BE packet per AI cop after its own car state (`0055D4D0` override in
+  pu_net.c): `[BE][0x80|car][flags 1 chase, 2 on the road][0][36 B state][slice][dir][0]`, 0x2C bytes; the server
+  relays any slot byte.
+- A client takes them at the hook 0048F61E (the stock code then drops them: no member has slot 0x80+), lets a parked cop
+  out at the host's slice (00407890), makes it a remote car (real physics + human control tasks, +DAC 1), applies the
+  state (004A0DF0) and the chase flag (+ECC bit 2: light bar / siren); `00490140` from 0049B9C8 says "fresh" for those
+  cops so the physics tick moves them. A host bot becomes a remote car on a client at its first packet.
+- Rules per PC: each judges its own player; an arrest leaves the network race (DNF for the others).
+- The creator stays in the race when it is arrested (marked out, status 3): it runs the cops and the bots for every
+  client (the PC left the race, and everybody else's cops and bots stopped). Other players leave as on the PC.
+- Test: `node web/tools/online_test.mjs --mode 3 --env NETTEST_UI=1,NETTEST_TRACK=coastal [--hold 150] [--shot <regex>]`
+  (PASS = race start, cars move, every game logs a wanted racer, every joiner applied the host's cop packets).
+  2026-11-29 Coastal, host + joiner + 1 bot: PASS; 5 cops on both, cop slices equal on both sides (168/167/165/325/328),
+  chase + light bar on both, the host BUSTED and still running the cops, the joiner wanted / evaded twice after that.
+- Fixed on the way (`runtime/nettest.c`): the tests' AI drove the car block at the player's slot, not its dense car index;
+  with a slot gap (a bot left before the joiner came) that was a cop's block and the joiner's car never moved.
+
+### Known problem: no HUD text in online races (ON1, older than PUR-W)
+A network race's HUD fonts are the broken "font with no name" (ON1 known problems: `.\gamedata\dashhud\` opened, DTEX
+"Invalid shape type"): no time panel, and the pursuit block shows as an empty tray (no PURSUIT / TICKETS / BUSTED text).
+Seen: the open comes from the "real" loader thread (call chain 568530 <- 55F53C <- 56870A ...); the frontend font table
+(004DBEF0, 005B6A9C) is not it. To find: which HUD element asks for the font and why its name is empty online.
+
 ## Not ported (yet)
 
 - Police car by the field's strength (PUR14 `cop_strong_ix`): needs OS1's field index; the web uses the track's own cop list
   (country still picks the German / French model).
-- Network pursuit (NET2 `net_pursuit.cpp`), the player as a cop (the car list's police cars, `cop_cars.cpp`; the hooks are in).
+- The player as a cop (the car list's police cars, `cop_cars.cpp`; the hooks are in), its siren over the network.
 - Real-physics cops (PUR8, off on the PC too), the hp_menu_test drive, car probe dumps.
 
 ## Checks (headless Chrome, `web/tools/race_look.mjs`)

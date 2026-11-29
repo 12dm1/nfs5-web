@@ -247,7 +247,10 @@ void TickPerp(int car, uint32_t tick) {
             Wr<int>(car, 0xB50, 3);
             Wr<int>(car, 0xB14, 0);
             Wr<int>(car, 0xB24, 99999);
-            if (net) NetPursuit_LeaveRace();                 // out of the network race: DNF for everyone
+            // out of the network race: DNF for everyone. Not the game's creator: it runs the cops and the bots for every
+            // client (web PUR-W; the PC left, and the others' cops and bots stopped), so it stays in, marked out
+            if (net && NetPursuit_Client()) NetPursuit_LeaveRace();
+            else if (net) Log("NET2: the creator is arrested: out of the race, stays in to run the cops");
         }
         return;
     }

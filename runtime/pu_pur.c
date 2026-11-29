@@ -37,6 +37,8 @@ void pur_fx_siren_voice(int idx, int vol, int a3, int a4, int a5);
 int pur_radio_on(void); void pur_radio_after_banks(void); void pur_radio_free_banks(void); void pur_radio_audio_update(void);
 int pur_menu_on(void); void pur_menu_dispatch(uint32_t self, uint32_t cmd); void pur_menu_track_lists(void);
 const char *pur_menu_string(uint32_t id);
+void pur_net_after_build(void); void pur_net_host_send(uint32_t link); void pur_net_packet(uint32_t msg);
+int pur_net_cop_fresh(int idx); void pur_net_fed_car(uint32_t car);
 
 #define RETURN_NAME 0x006E2F00u      /* patches/exe_v35.txt: the screen the frontend reopens after a Quick Race */
 
@@ -118,6 +120,7 @@ static void (*orig_of(uint32_t fn))(CPU *){
     case 0x004A8120u: return sub_004a8120_orig;
     case 0x0050D6D0u: return sub_0050d6d0_orig;
     case 0x004FBC10u: return sub_004fbc10_orig;
+    case 0x00490140u: return sub_00490140_orig;
     default: return NULL;
     }
 }
@@ -305,6 +308,17 @@ uint32_t pur_string(CPU *c, uint32_t id){
     return copy[id - 30101u];
 }
 
+/* ---- online hot pursuit (runtime/ext/pur_net_pursuit.cpp; calls from the ON1 overrides in runtime/pu_net.c) ---- */
+#define NET_CALL(expr) do { if (!enter(c)) break; const uint32_t _e = g_esp, _a = c->eax; g_esp = c->esp; expr; g_esp = _e; g_pc = c; c->eax = _a; } while (0)
+void pur_net_build(CPU *c){ NET_CALL(pur_net_after_build()); }          /* 0048D6A0 from 004B5051, after ON1's slot fixes */
+void pur_net_send(CPU *c, uint32_t link){ NET_CALL(pur_net_host_send(link)); }   /* after the own car state (0055D4D0) */
+void pur_net_fed(CPU *c, uint32_t car){ NET_CALL(pur_net_fed_car(car)); }        /* 004A0DF0: a car got its state */
+/* 00490140(car index) from 0049B9C8: the host's cops count as fresh (0) on a client, so the physics tick moves them */
+void sub_00490140(CPU *restrict c){
+    if (RET != 0x0049B9CDu || !enter(c) || !pur_net_cop_fresh((int)ARG(0))){ sub_00490140_orig(c); return; }
+    c->eax = 0; POP32(c->eip);
+}
+
 /* ---- instruction hooks (runtime/pu_hooks.c) ---- */
 void pur_hook(CPU *c, uint32_t ip){
     if (!enter(c)) {
@@ -312,6 +326,7 @@ void pur_hook(CPU *c, uint32_t ip){
         return;
     }
     switch (ip){
+    case 0x0048F61Eu: { const uint32_t a = c->eax, d = c->edx; pur_net_packet(c->ebx); g_pc = c; c->eax = a; c->edx = d; break; }   /* a received BE packet */
     case 0x004ED1D9u: {        /* before the track record call: [esp+30h] = the cop count (PC: mov [esp+30h], 4 -> n) */
         const int n = pur_fx_cops_wanted();
         if (n >= 0) MR32(c->esp + 0x30u) = (uint32_t)n;
