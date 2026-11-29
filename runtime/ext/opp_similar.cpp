@@ -396,3 +396,37 @@ extern "C" int opp_similar_run(const OppGame *g, int mode) {
     }
     return 1;
 }
+
+// PUR-W (PUR14 police cars by the field's strength): the index of a race car setup block (CARS_INFO + 0x580 n: .sim at
+// +268h, .ais at +2A8h, part ids at +28h as 0049C4C0 applies them). 0 = no data. As the PC's OppSim_SetupIndex.
+extern "C" float opp_similar_setup_index(const uint8_t *part_table, int part_count, const char *sim_dir,
+                                         const char *sim, const char *ais, const int32_t *ids, int count) {
+    OppGame g;
+    memset(&g, 0, sizeof g);
+    g.part_table = part_table; g.part_count = part_count; g.sim_dir = sim_dir;
+    g_simDir = sim_dir ? sim_dir : "";
+    RefreshParts(&g);
+    const uint8_t *s = LoadSim(sim ? sim : "");
+    if (!s) return 0.0f;
+    std::vector<const uint8_t *> parts;
+    for (int i = 0; ids && i < count && i < kMaxParts; ++i)
+        if (ids[i] > 0)
+            if (const uint8_t *p = FindPart(ids[i])) parts.push_back(p);
+    return OppPerf(s, parts, NoPartsFamily(ais ? ais : "")).index;
+}
+
+// PUR-W: the index of a car record with the given part records (guest addresses), or with its stock parts when
+// stock != 0 (single-player police car choice: the frontend's player car and opponent slots, as the PC's FieldIndex)
+extern "C" float opp_similar_rec_index(const uint8_t *part_table, int part_count, const char *sim_dir,
+                                       const uint8_t *rec, const uint32_t *parts, int count, int stock) {
+    OppGame g;
+    memset(&g, 0, sizeof g);
+    g.part_table = part_table; g.part_count = part_count; g.sim_dir = sim_dir;
+    g_simDir = sim_dir ? sim_dir : "";
+    RefreshParts(&g);
+    if (!rec) return 0.0f;
+    std::vector<const uint8_t *> v;
+    if (stock) v = StockParts(rec);
+    else for (int i = 0; parts && i < count && i < 64; ++i) if (parts[i]) v.push_back((const uint8_t *)(uintptr_t)parts[i]);
+    return IndexOf(rec, v);
+}

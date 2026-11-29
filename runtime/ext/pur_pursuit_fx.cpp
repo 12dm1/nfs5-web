@@ -7,7 +7,6 @@
 #include "hot_pursuit_menu.h"
 #include "pursuit_rules.h"
 #include "cop_ai.h"
-inline float OppSim_FieldIndex(int, char* who, int whoLen) { if (who && whoLen > 0) who[0] = 0; return 0.0f; }   // web: not ported yet
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -238,11 +237,11 @@ int __cdecl H_TrackRec(int mode, void* a, void* b, void* c, void* d) {
     g_hpTrackRec = rec;
     g_hpFieldIx = 0.0f;
     if (HpActive() && !NetHotPursuit() && g_cfg.copStrongIx > 0.0f) {   // network: NetPursuit_AfterBuild
-        char who[64] = {};
+        char who[256] = {};
         const int opponents = HotPursuit_NumOpponents();
-        g_hpFieldIx = OppSim_FieldIndex(opponents < 0 ? 7 : opponents, who, sizeof who);
+        g_hpFieldIx = PurSpFieldIndex(opponents < 0 ? 7 : opponents, who, sizeof who);
         if (g_cfg.log)
-            Log("PUR14 police cars: %d opponents, strongest racer '%s' IX %.0f -> %s (strong above %.0f)",
+            Log("PUR14 police cars: %d opponents,%s strongest IX %.0f -> %s (strong above %.0f)",
                 opponents, who, g_hpFieldIx,
                 g_hpFieldIx <= 0.0f ? "the track's list" : g_hpFieldIx > g_cfg.copStrongIx ? "993 Turbo" : "930 Turbo",
                 g_cfg.copStrongIx);
@@ -371,7 +370,14 @@ void __cdecl H_Lap(int car) {
         if (cop) { laps = *(int*)(uintptr_t)0x006573F0; *(int*)(uintptr_t)0x006573F0 = 99; }
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { cop = false; }
+    // web PUR-W: 00416630 stores the lap time at car +B28 + 4 * lap (+B20) unchecked; the stock race ends by lap 8, a cop
+    // laps on: lap 8 wrote its race position (+B48), and the network position board (0042B000) read its row past the end
+    // (crash / hang when the player cop crossed the line). The dword that store hits is kept.
+    const int lap = cop ? Rd<int>(car, 0xB20) : 0;
+    const bool past = cop && lap >= 8 && lap < 100;
+    const uint32_t kept = past ? Rd<uint32_t>(car, 0xB28 + 4 * lap) : 0;
     GOrig(kLapFn, car);
+    if (past) Wr<uint32_t>(car, 0xB28 + 4 * lap, kept);
     if (cop) {
         __try {
             *(int*)(uintptr_t)0x006573F0 = laps;
@@ -591,7 +597,10 @@ void QueueHud() {
             if ((w && !nearWanted) || (w == nearWanted && d < nd)) { nd = d; nearCar = R; nearWanted = w; }
         }
         snprintf(l1, sizeof l1, "RACERS %d  WANTED %d", left, wanted);
-        if (g_playerSiren) { snprintf(r1, sizeof r1, "SIREN"); cr = blink ? 0xFF4060FFu : 0xFFFF3030u; }
+        if (g_playerSiren) {
+            snprintf(r1, sizeof r1, "SIREN"); cr = blink ? 0xFF4060FFu : 0xFFFF3030u;
+            snprintf(l1, sizeof l1, "WANTED %d/%d", wanted, left);   // web: the long row ran under SIREN in the 140-unit block
+        }
         if (nearCar) {
             PursuitState ns;
             const bool got = PursuitRules_Get(Rd<int>(nearCar, 0x520), &ns);

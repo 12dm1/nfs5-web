@@ -39,6 +39,8 @@ int pur_menu_on(void); void pur_menu_dispatch(uint32_t self, uint32_t cmd); void
 const char *pur_menu_string(uint32_t id);
 void pur_net_after_build(void); void pur_net_host_send(uint32_t link); void pur_net_packet(uint32_t msg);
 int pur_net_cop_fresh(int idx); void pur_net_fed_car(uint32_t car);
+int pur_net_own_flags(void); void pur_cop_cars_add(void); int pur_cop_cars_installed(int id);
+void sub_004f3e40_orig(CPU *); void sub_004f4450_orig(CPU *);
 
 #define RETURN_NAME 0x006E2F00u      /* patches/exe_v35.txt: the screen the frontend reopens after a Quick Race */
 
@@ -313,6 +315,17 @@ uint32_t pur_string(CPU *c, uint32_t id){
 void pur_net_build(CPU *c){ NET_CALL(pur_net_after_build()); }          /* 0048D6A0 from 004B5051, after ON1's slot fixes */
 void pur_net_send(CPU *c, uint32_t link){ NET_CALL(pur_net_host_send(link)); }   /* after the own car state (0055D4D0) */
 void pur_net_fed(CPU *c, uint32_t car){ NET_CALL(pur_net_fed_car(car)); }        /* 004A0DF0: a car got its state */
+/* 0055D4D0 before the send: byte [2] of the own BE car state = a player cop's siren (the others' light bar) */
+void pur_net_flags(CPU *c, uint32_t buf){ int f = -1; NET_CALL(f = pur_net_own_flags()); if (f >= 0) MR8(buf + 2u) = (uint8_t)f; }
+/* N1 cop cars (runtime/ext/pur_cop_cars.cpp): 004F3E40 rebuilds the car lists, then the police cars join the catalogue */
+void sub_004f3e40(CPU *restrict c){ sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); }
+/* 004F4450(id): is this car installed? A police car is (stock searches 006919F0, which holds none) */
+void sub_004f4450(CPU *restrict c){
+    const int id = (int)ARG(0);
+    sub_004f4450_orig(c);
+    if ((c->eax & 0xFFu) || !enter(c)) return;
+    if (pur_cop_cars_installed(id)) c->eax = (c->eax & ~0xFFu) | 1u;
+}
 /* 00490140(car index) from 0049B9C8: the host's cops count as fresh (0) on a client, so the physics tick moves them */
 void sub_00490140(CPU *restrict c){
     if (RET != 0x0049B9CDu || !enter(c) || !pur_net_cop_fresh((int)ARG(0))){ sub_00490140_orig(c); return; }
@@ -340,3 +353,5 @@ void pur_hook(CPU *c, uint32_t ip){
     case 0x004A8D68u: if (pur_fx_flag(1)) c->edi = pur_fx_bank_name(); break;               /* the race bank's name: SND_cop */
     }
 }
+
+

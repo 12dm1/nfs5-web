@@ -20,6 +20,7 @@ void sub_004a0df0_orig(CPU *);
 void sub_004b4b80_orig(CPU *);
 void sub_0048d6a0_orig(CPU *);
 void pur_net_build(CPU *c); void pur_net_send(CPU *c, uint32_t link); void pur_net_fed(CPU *c, uint32_t car);   /* PUR-W, pu_pur.c */
+void pur_net_flags(CPU *c, uint32_t buf);
 
 #define COMMS     0x00628C70u
 #define CARS      CARS_L_CARS      /* CARS1: moved (pu_cars.h) */
@@ -43,6 +44,7 @@ static void note_fed(uint32_t car){
 /* 0055D4D0(link, buf, len): send on a link, unreliable, cdecl */
 void sub_0055d4d0(CPU *restrict c){
     const uint32_t link = MR32(c->esp + 4), buf = MR32(c->esp + 8), len = MR32(c->esp + 12);
+    if (!g_in_send && len == 0x28 && buf && MR8(buf) == 0xBE) pur_net_flags(c, buf);   /* PUR-W: a player cop's siren */
     sub_0055d4d0_orig(c);
     if (g_in_send || len != 0x28 || !buf || MR8(buf) != 0xBE) return;
     pur_net_send(c, link);                                       /* PUR-W: the creator's cops in an online hot pursuit */

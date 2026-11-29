@@ -13,6 +13,7 @@ The PC wrapper's pursuit sources (`_mod/wrapper/src`, _mod 6b84805), almost unch
 | pursuit_fx.cpp | pur_pursuit_fx.cpp | PUR4/9/11 siren slot + NFS4 regional sirens (US wail/yelp), blinking light bar (+ rear glow), cop count, cop models by country, HUD block, no records, player cop bits |
 | pursuit_radio.cpp + radio_phrases.h | pur_pursuit_radio.cpp | PUR12/14 radio dialogue (386 NFS4 phrases, US/UK/DE/FR by track); the phrase table is game-derived text, NOT in git: gen.sh copies it from the PC mod to gen/radio_phrases.h, without it the radio is off |
 | hot_pursuit_menu.cpp | pur_hot_pursuit_menu.cpp (rewritten, same logic) | PUR9 "hot pursuit..." in Single Player, 2 AI racers, GT1-3 out, back to the Hot Pursuit screen |
+| cop_cars.cpp (N1) | pur_cop_cars.cpp | police cars in the car list (catalogue + "installed" test), 356 police models |
 | thrash_exports.cpp (config) | pur_config.cpp | the PC dx11z.ini [pursuit] values; env `PUR_<key>` overrides, `PURSUIT=0` off |
 
 How it runs in wasm: the guest's memory starts at linear address 0, so the PC code's pointer reads/writes of game
@@ -60,17 +61,42 @@ The PC's NET2 (`net_pursuit.cpp`) in `runtime/ext/pur_net_pursuit.cpp`:
 - Fixed on the way (`runtime/nettest.c`): the tests' AI drove the car block at the player's slot, not its dense car index;
   with a slot gap (a bot left before the joiner came) that was a cop's block and the joiner's car never moved.
 
-### Known problem: no HUD text in online races (ON1, older than PUR-W)
-A network race's HUD fonts are the broken "font with no name" (ON1 known problems: `.\gamedata\dashhud\` opened, DTEX
-"Invalid shape type"): no time panel, and the pursuit block shows as an empty tray (no PURSUIT / TICKETS / BUSTED text).
-Seen: the open comes from the "real" loader thread (call chain 568530 <- 55F53C <- 56870A ...); the frontend font table
-(004DBEF0, 005B6A9C) is not it. To find: which HUD element asks for the font and why its name is empty online.
+### HUD text in online races (fixed, was an ON1 known problem)
+The HUD config of a race is `XX<profile>1XX.hud` / `XX<profile>2XX.hud`; 0041EA50 falls back to `XXhud1XX.hud` /
+`XXhud2XX.hud`, which no install ships: with no file the config stayed empty and every HUD font had no name
+(`.\gamedata\dashhud\` + "", DTEX "Invalid shape type"), so no time panel and an empty pursuit tray. Single player
+never hit it because the tests seed the profile's HUD files. `runtime/fileio.c` now answers a missing `XXhud1XX.hud` /
+`XXhud2XX.hud` with the game's own `FEData\Data\nfs5-1.hud` / `nfs5-2.hud`. Checked online with no HUD seed: time panel,
+"PURSUIT TICKETS 0/1".
+
+## Police car by the field's strength (PUR14)
+- Single player: at the track record (004ED1DE) the setup blocks are not filled yet, so the field comes from the frontend
+  accessors (`PurSpFieldIndex`: the merged list's player car + parts, "OpponentCar.Car" slots), each car's index by OS1's
+  `opp_similar_rec_index` (stock parts or the given ones). Log `PUR14 police cars: N opponents, ... strongest IX`.
+- Online: after the build (004B5051) the setup blocks are filled and equal on every PC (`PurFieldIndex`): a player's car
+  by its spec / parts (`opp_similar_setup_index`), a bot (spec "default") by its nfs5.car record with stock parts, police
+  cars skipped. Same pick on host and joiner. `PursuitFx_CopFor` picks the model, then the German / French swap.
+- Checked: a 356 field (IX 130) gets the 930, a strong field (IX 290) the 993; online "IX 85 -> 131 x5" on both PCs.
+
+## The player as a cop
+- `runtime/ext/pur_cop_cars.cpp` (PC `cop_cars.cpp`): after the car-list build 004F3E40 the police records go into the
+  catalogue (every mode, as the PC's cop_cars=1), 004F4450 "installed" says yes for them, the two 356 police records get
+  their own models (cop356 / cop356_german). In a Hot Pursuit race the player in a police car is a HumanCop: hunts the
+  racers, siren key, cop HUD ("WANTED n/m" beside SIREN).
+- Online: the player cop's siren rides in its own car packet (byte [2] bit 0, `pu_net.c` -> `pur_net_flags`); other PCs
+  read it per slot (`NET2: player in slot N: siren on`).
+- Fixed on the way: the lap function 00416310 stores lap times at `+0xB28 + 4*lap` without a bound; a cop never finishes,
+  so past lap 8 it wrote over the car position (+0xB48) and the position board read out of range (hang / trap after the
+  finish). `H_Lap` keeps the word past lap 8.
+- Tests: `NETTEST_CAR=<text>` (host) / `NETTEST_CAR_J=<text>` (joiners) pick a car row by lowercase text, e.g.
+  `--mode 3 --env "NETTEST_UI=1,NETTEST_TRACK=coastal,NETTEST_CAR_J=cop 993"`; single player
+  `NETTEST_PICK=zMergedList.Car=cop 993;Track1.Track=coastal`. Checked: HumanCop on both PCs, siren seen by the host,
+  PASS, no trap past the finish; single player "ALL SUSPECTS BUSTED".
+- Native build: `pur_compat.h` maps Log / ReadIniInt / ReadIniString to Pur* (clash with the dx11z renderer), nettest uses
+  `_putenv_s`. The native link still lacks `win32_gil_report` (from PERF2 2da3acb, not this task).
 
 ## Not ported (yet)
 
-- Police car by the field's strength (PUR14 `cop_strong_ix`): needs OS1's field index; the web uses the track's own cop list
-  (country still picks the German / French model).
-- The player as a cop (the car list's police cars, `cop_cars.cpp`; the hooks are in), its siren over the network.
 - Real-physics cops (PUR8, off on the PC too), the hp_menu_test drive, car probe dumps.
 
 ## Checks (headless Chrome, `web/tools/race_look.mjs`)

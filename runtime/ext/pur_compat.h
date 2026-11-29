@@ -7,6 +7,10 @@
 // hooks (overrides in runtime/pu_pur.c call the H_ functions) and code byte patches (patches/exe_v35.txt or
 // instruction hooks). The native test build has a real g_mem base: the pursuit stays off there (pur_enabled).
 #pragma once
+// the native build links the dx11z renderer, which has its own global Log / ReadIniInt / ReadIniString
+#define Log PurLog
+#define ReadIniInt PurReadIniInt
+#define ReadIniString PurReadIniString
 #include <math.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -132,6 +136,8 @@ inline bool Matches(uint32_t at, const uint8_t *bytes, size_t len) { return memc
 
 // the other PC modules the pursuit asks
 inline bool CameraHooks_Installed() { return true; }
+float PurFieldIndex(int racers, char* list, int listLen);   // pur_net_pursuit.cpp: PUR14 strongest racer of the setup blocks
+float PurSpFieldIndex(int opponents, char* list, int listLen); // the same from the frontend's car accessors (single player)
 bool NetPursuit_Client();            // runtime/ext/pur_net_pursuit.cpp (online hot pursuit)
 bool NetPursuit_Active();
 void NetPursuit_LeaveRace();

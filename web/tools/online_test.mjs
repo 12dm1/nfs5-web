@@ -69,9 +69,10 @@ while (Date.now() - t0 < SECONDS * 1000 && (!verdict || (verdict === 'PASS' && D
     // + every game counted the last race in its own career (nettest.c career_apply)
     const careerDone = () =>
       games.every(g => new RegExp(`^\\[${g.tag}\\].*career: event \\d+ race (\\d+)/\\1 `, 'm').test(all));
-    // hot pursuit (--mode 3, PUR-W): every game judged a wanted racer and the joiners moved the host's cops
+    // hot pursuit (--mode 3, PUR-W): every game judged a wanted racer (or its player is a cop: NETTEST_CAR / NETTEST_CAR_J
+    // "cop ...") and the joiners moved the host's cops
     const pursuitDone = () =>
-      games.every(g => new RegExp(`^\\[${g.tag}\\].*PUR3 pursuit: car \\d+ wanted`, 'm').test(all)) &&
+      games.every(g => new RegExp(`^\\[${g.tag}\\].*(PUR3 pursuit: car \\d+ wanted|PUR9 player cop: .* HumanCop)`, 'm').test(all)) &&
       games.filter(g => g.tag !== 'H').every(g => new RegExp(`^\\[${g.tag}\\].*NET2: \\d+ cop packets from the host applied`, 'm').test(all));
     if (ok && (MODE !== '2' || careerDone()) && (MODE !== '3' || pursuitDone())) { verdict = 'PASS'; passAt = Date.now(); console.log('PASS (holding ' + HOLD + ' s)'); }
   }

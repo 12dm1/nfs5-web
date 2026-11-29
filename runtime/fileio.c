@@ -623,6 +623,19 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
                 fd = open("/dev/null", O_RDONLY);
                 static int said = 0;
                 if (!said++) fprintf(stderr, "  [file] virtual empty \"foobar\" (disk check skipped)\n");
+            }
+            /* The race HUD reads <profile>1.hud / 2.hud from SaveData, else the default XXhud1XX.hud / XXhud2XX.hud
+             * (0041EA50). With neither there (a fresh browser save folder, a profile restored without its .hud files) it
+             * built one empty config: every HUD text then asked for a font with no name (".\gamedata\dashhud\", DTEX
+             * "Invalid shape type") and online races showed no text at all (ON1 known problem; PUR-W 2026-11-29). The
+             * defaults are the game's own FEData\Data\nfs5-1.hud / nfs5-2.hud, which the profile creation copies. */
+            if (!strcasecmp(bn3, "XXhud1XX.hud") || !strcasecmp(bn3, "XXhud2XX.hud")){
+                char def[1024];
+                if (fileio_resolve_game(bn3[5] == '1' ? "FEData\\Data\\nfs5-1.hud" : "FEData\\Data\\nfs5-2.hud", def, sizeof def)){
+                    fd = open(def, O_RDONLY);
+                    if (fd >= 0){ fprintf(stderr, "  [file] %s missing: the game's default %s\n", bn3, def);
+                                  snprintf(real, sizeof real, "%s", def); }
+                }
             } }
         { static int shown=0; if ((getenv("VERBOSE")||getenv("FILELIST")) && (shown<200 || getenv("FILELISTALL") || flags != O_RDONLY)){ shown++;
             fprintf(stderr,"  [file] CreateFileA(\"%s\") -> \"%s\"  %s\n",

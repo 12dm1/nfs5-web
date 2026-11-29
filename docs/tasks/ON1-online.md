@@ -107,10 +107,9 @@ car, the prize-car race after an era, server-side checks.
 
 ## Known problems / workarounds
 
-- **A network race's HUD asks for a font with no name** (`.\gamedata\dashhud\` + ""), the DTEX driver reports "Invalid
-  shape type" (fontdtex.c line 300) in a "terminate execution?" box. The HLE answers No (`win32.c`) and the race runs.
-  Which HUD element it is: not found yet (the name is not in the EXE; the HUD files `hud.psh` / `font.pfn`).
-  Every HUD text of a network race uses it: no time panel, the online hot pursuit block has no text (PUR-W doc).
+- **Fixed (PUR-W): a network race's HUD asked for a font with no name** (`.\gamedata\dashhud\` + "", DTEX "Invalid
+  shape type"): the race's HUD config fell back to `XXhud1XX.hud` / `XXhud2XX.hud`, which no install has; `runtime/fileio.c`
+  now serves the game's `FEData\Data\nfs5-1.hud` / `nfs5-2.hud` for them (time panel and pursuit text back).
 - The driver picture: the loading screen of a network race draws every player's `pic16.fsh` (file sharing); without
   it the loop at 004A51C0 ran on garbage. `gimme.dll!ConvertFile` is now ported from the PC CF1 (`pu_imports.c`).
 - The games list's MODE column read "THIS IS A BUG" (record +0x35 = the old positional value): now the race mode.
