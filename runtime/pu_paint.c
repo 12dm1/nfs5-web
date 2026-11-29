@@ -444,7 +444,8 @@ int pu_head_frame(float *o){
     if (!head_ptr(lb)) return 0;
     o[13] = g_mem[lb] ? 1.0f : 0.0f; o[14] = g_mem[lb + 1] ? 1.0f : 0.0f;
     o[15] = (g_mem[car + 0xD87u] & 4) ? 1.0f : 0.0f;
-    if (lg){ static int kp; if (++kp % 600 == 0){ float pd[3]; memcpy(pd, g_mem + car + 0x4E4, 12);
+    if (lg){ static int kp, last = -1; const int now = g_mem[lb] | g_mem[lb + 1] << 1 | g_mem[car + 0xD87u] << 2;
+      if (++kp % 600 == 0 || now != last){ last = now; float pd[3]; memcpy(pd, g_mem + car + 0x4E4, 12);
         fprintf(stderr, "[head] lamps %.0f %.0f high %.0f (D87 %02x) panels %.0f %.0f %.0f" "\n", o[13], o[14], o[15], g_mem[car + 0xD87u], pd[0], pd[1], pd[2]); } }
     /* the game's own headlights (LayerVertexLight@Headlights: track vertices lit per frame) give way to the beams: their apply method
      * (vtable slot 0 of the three Headlights layer classes) becomes the base layer's empty one, 0044A0A0 (mov eax,[ecx+8]; ret 8) */

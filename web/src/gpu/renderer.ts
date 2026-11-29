@@ -14,7 +14,7 @@ struct U { screen: vec2f, alphaRef: f32, depthBias: f32, fogColor: vec4f, fogDen
   camR: vec4f, camU: vec4f, camF: vec4f, proj: vec4f, vp: vec4f, sun: vec4f, x0: vec4f, x1: vec4f,
   hp: vec4f, hf: vec4f, hr: vec4f, hu: vec4f };
 @group(0) @binding(0) var<uniform> u: U;
-// live tuning (gpu/tune.ts): h0 intensity, force, range, spread; h1 cutoff, step-up, softness, hot spot; h2 wrap, fringe, warm, -;
+// live tuning (gpu/tune.ts): h0 intensity, -, range, spread; h1 cutoff, step-up, softness, hot spot; h2 wrap, fringe, warm, day strength;
 // h3 lamp height, ahead, spacing, vertical spread; w0 rim blur, sun glow, symmetry, rim debug; h4 on cars, cars' shine, shadows, -.
 // nb.x: the other cars' boxes in bx (3 each, runtime/web/r_web.c head_boxes): written once a frame by C.HEADBOX
 struct T { h0: vec4f, h1: vec4f, h2: vec4f, h3: vec4f, w0: vec4f, h4: vec4f, nb: vec4f, bx: array<vec4f, 48> };
@@ -149,14 +149,12 @@ fn headAt(P: vec3f, N: vec3f, V: vec3f, ks: f32, rough: f32) -> vec4f {
   let dP = P - u.hp.xyz;
   let Pl = vec3f(dot(dP, u.hr.xyz), dot(dP, u.hu.xyz), dot(dP, u.hf.xyz));
   if (ks > 0.0 && Pl.z < 1.2 && Pl.z > -6.0 && abs(Pl.x) < 1.1 && Pl.y > -0.2 && Pl.y < 1.6) { return vec4f(0.0); }
-  // each lamp as the car has it (the game's lamp byte: on, broken or switched off = 0; high beams); forced beams light both by day
-  // only: at night the lamp bytes decide (a broken lamp stays dark)
-  let f = select(0.0, 1.0, tn.h2.w > 0.0 && u.hu.w <= 0.0);
+  // each lamp as the car has it (the game's lamp byte: on, broken or switched off = 0; high beams), by day and at night alike
   let hi = u.hr.w;
   var acc = vec3f(0.0);
   for (var l = 0; l < 2; l++) {
     let sd = select(1.0, -1.0, l == 0);
-    let on = max(select(u.hf.w, u.hp.w, l == 0), f);
+    let on = select(u.hf.w, u.hp.w, l == 0);
     if (on <= 0.0) { continue; }
     let Ll = vec3f(sd * 0.7 * tn.h3.z, tn.h3.x, tn.h3.y);
     let L0 = u.hp.xyz + u.hr.xyz * Ll.x + u.hu.xyz * Ll.y + u.hf.xyz * Ll.z;
@@ -172,8 +170,8 @@ fn headAt(P: vec3f, N: vec3f, V: vec3f, ks: f32, rough: f32) -> vec4f {
     }
     acc += vec3f(b.x, b.y, sp) * (sh * on);
   }
-  // hu.w: the game's night flag (00628A28, its headlights on), tn.h2.w forces the beams by day
-  let s = max(u.hu.w, tn.h2.w) * tn.h0.x;
+  // hu.w: the game's night flag (00628A28); by day the switched-on beams light at tn.h2.w of their night strength
+  let s = select(tn.h2.w, 1.0, u.hu.w > 0.0) * tn.h0.x;
   return vec4f((headCol() * acc.x + vec3f(0.35, 0.55, 1.0) * acc.y) * s, acc.z * s);
 }
 fn headlight(i: VO) -> vec3f {
