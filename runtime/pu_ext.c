@@ -751,8 +751,12 @@ static float draw_x(void){
     if (x < 0.0f){ const char *e = getenv("DRAW_X"); x = e && *e ? (float)atof(e) : 2.0f; if (x < 0.25f || x > 4.0f) x = 2.0f; }
     return x;
 }
-#define DRAW_SCALE draw_x()
-#define DRAW_MIN (draw_x() >= 2.0f ? 20000.0f : 0.0f)
+/* TRK2 item 8 (user 2026-11-29): the converted NFS4 tracks take the game's own distance (on Snowy Ridge and others the far track
+ * pieces float in the air), Hometown keeps the long one. Set at every 0044F1A0 call from the name Init_BWorld copied. */
+static int g_draw_stock;
+static float draw_scale(void){ return g_draw_stock ? 1.0f : draw_x(); }
+#define DRAW_SCALE draw_scale()
+#define DRAW_MIN (draw_scale() >= 2.0f ? 20000.0f : 0.0f)
 /* The two object classes with fixed limits (600 and 700, squared, in 0047F890) scale along and never end before the rest, otherwise
  * ground and walls go missing under buildings that are still drawn. */
 static void draw_limits(float drawn){
@@ -763,8 +767,14 @@ static void draw_limits(float drawn){
 }
 /* 0044F1A0, cdecl(distance): the race's draw distance, stored at 006197CC with the view distance option on top */
 void sub_0044f1a0(CPU *restrict c){
+    char name[32];
+    snprintf(name, sizeof name, "%s", (const char *)(g_mem + 0x00628940u));
+    g_draw_stock = 0;
+    if (strcasecmp(name, "hometown"))
+        for (size_t i = 0; i < sizeof k_hs_tracks / sizeof *k_hs_tracks; i++) if (!strcasecmp(name, k_hs_tracks[i])) g_draw_stock = 1;
     float d;
     memcpy(&d, g_mem + c->esp + 4, 4);
+    const float d0 = d;
     d *= DRAW_SCALE;
     if (d < DRAW_MIN) d = DRAW_MIN;
     memcpy(g_mem + c->esp + 4, &d, 4);
@@ -772,6 +782,8 @@ void sub_0044f1a0(CPU *restrict c){
     float drawn;
     memcpy(&drawn, g_mem + 0x006197CCu, 4);
     draw_limits(drawn);
+    static float last = -1.0f;
+    if (drawn != last){ last = drawn; fprintf(stderr, "[draw] track '%s' distance %.0f -> %.0f (x%.2f)\n", name, d0, drawn, DRAW_SCALE); }
 }
 /* 0044E324, 0044EC58: the mode setters, just after the screen size was written */
 static void rects_forget(void);
