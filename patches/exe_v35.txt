@@ -169,3 +169,8 @@
 004D4FB3  48935D00    002F6E00          # after a Quick Race the frontend reopens the screen named at 006E2F00:
 004D4FCB  48935D00    002F6E00          #   "quickrace", or "hotpursuit" after a Hot Pursuit (three immediates of
 004D4FD5  48935D00    002F6E00          #   a std::string built from 005D9348)
+005B7C50  FFFFFFFF    00000000          # ECON1 money glitch: the car value 004F8E50 took damage off twice, the parts lose
+005B7C5C  FAFFFFFF    00000000          #   exactly the repair price and this table (5B7C48: from, to, percent by condition
+005B7C68  F5FFFFFF    00000000          #   004EF960) took -1/-6/-11/-16/-26 % of the base price more; a repair gave both
+005B7C74  F0FFFFFF    00000000          #   back and cost one, ~18-20 % profit per wrecked used car.  Percents -> 0
+005B7C80  E6FFFFFF    00000000          #   (the only reader is 004F8E50; runtime/pu_career.c caps the offers)
