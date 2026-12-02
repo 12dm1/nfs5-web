@@ -52,7 +52,8 @@ Status: **done** = in the build and checked by a script, **next** = the order be
 
 | Feature | Verdict | How |
 |---|---|---|
-| Career additions, club events, bonus garage (NP1 `new_profile.cpp`, race mode part done) | later | hooks + layout files |
+| Career additions, club events (NP1 `new_profile.cpp`) | check | runtime/pu_career.c: 959, 928 GTS, GT2, GT3 Cup sold in career (1988 / 1993 / 1996-97 / 1999-2000; hooks 004F426B dealer, 004F811E used market), allowed in eight club events with twelve bots (00502FF0 new profile, 005029F0 a saved one: old profiles get it too); `?env=CAREER_CARS=0` off |
+| Bonus garage of five tuned cars (NP1) | later | not ported |
 | Similar opponents in Quick Race (OS1 `opponent_similar.cpp`) | done | overrides of the accessor, `runtime/ext/opp_similar.cpp`, counts in patches/exe_v35.txt; the police part comes with the pursuit |
 | Eight racers (`race_cars8.cpp`) | done | CARS1 (16 cars); for the pursuit the minimap blip read and the 5-cop permit as on the PC (patches/exe_v35.txt, PUR-W) |
 | Hot pursuit (PUR1-14: `cop_ai`, `pursuit_rules`, `pursuit_radio`, `pursuit_fx`, `hot_pursuit_menu`) | check | PUR-W (user 2026-11-29, docs/tasks/PUR-W-web-pursuit.md): the PC sources in `runtime/ext/pur_*.cpp`, overrides and hooks in `runtime/pu_pur.c`; single player and online (MODE "Hot pursuit": the creator's cops synced to every client, NET2 port); police car by the field's strength (PUR14), police cars in the car list and the player as a cop (siren synced online); `?env=PURSUIT=0` off, `PUR_<key>=` the [pursuit] keys |
