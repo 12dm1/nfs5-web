@@ -531,8 +531,9 @@ void pu_race_camera_end(CPU *c){
     }
     g_cam_prev = -1;
 }
-/* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 7 */
-static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <= 2 ? camera : -1; }
+/* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 3
+ * (car's cycle 0,1,2,3) or 7 */
+static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <= 3 ? camera : -1; }
 /* the frontend's tick (004D2B80, a thiscall entry: eax and edx are free) */
 void pu_race_camera_fe(CPU *c){
     if (g_cam_pick < 0 || g_race_depth > 0) return;
