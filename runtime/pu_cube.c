@@ -38,6 +38,7 @@ static void cube_face(CPU *c);
 /* at 00468AA6, after the mirror pass: edi = the race renderer; r_web.c picks how many faces (1..6) by the frame rate */
 void pu_cube_capture(CPU *c){
     const int n = r_cube_faces_per_frame();
+    if (n <= 0) return;      /* a skipped frame: the thread is the limit (r_web.c cube_adapt) */
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (int i = 0; i < n; i++) cube_face(c);

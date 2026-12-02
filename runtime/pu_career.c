@@ -128,3 +128,28 @@ void sub_00502ff0_orig(CPU *);
 void sub_005029f0_orig(CPU *);
 void sub_00502ff0(CPU *restrict c){ sub_00502ff0_orig(c); tournaments("nfs5.trn"); }
 void sub_005029f0(CPU *restrict c){ sub_005029f0_orig(c); tournaments("the profile's tournaments"); }
+
+/* ECON1 (user 2026-12-02): the used-car money glitch, buy a wrecked car, repair it, sell it, ~18-20 % profit every time.
+ *  1. The car's value (004F8E50) took damage off twice: the parts lose exactly the repair price (00518220 vs 00518880),
+ *     and a table by condition took -1..-26 % of the base price more.  That table is zeroed in patches/exe_v35.txt.
+ *  2. An offer for the player's car (004F7E90, run at once by SELLCAR) could be over the car's value: the asking price
+ *     itself when it scored well (rare old cars with low mileage got +15..25 points), or the value +3 %, so selling the
+ *     car again and again fished for more.  Offers are capped at the value now.
+ * ECON_FIX=0 turns 2 off (1 is in the EXE). */
+#define MARKET 0x00691B88u     /* -> vector of the used market's cars, the player's own ones too (+6A0h = 1) */
+uint32_t pu_guest_call(CPU *c, uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
+static int econ_on(void){ static int v = -1; if (v < 0){ const char *e = getenv("ECON_FIX"); v = !(e && *e == '0'); } return v; }
+void sub_004f7e90_orig(CPU *);
+void sub_004f7e90(CPU *restrict c){
+    sub_004f7e90_orig(c);
+    if (!econ_on()) return;
+    const uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, eip = c->eip;
+    const uint32_t v = MR32(MARKET), b = v ? MR32(v) : 0, n = v ? (MR32(v + 4) - b) / 4 : 0;
+    for (uint32_t i = 0; i < n && i < 256u; i++){
+        const uint32_t car = MR32(b + 4 * i);
+        if (!car || !MR8(car + 0x6A0) || !MR8(car + 0x692)) continue;      /* the player's car with an offer */
+        const int32_t value = (int32_t)pu_guest_call(c, 0x004F8E50u, 0, &car, 1);
+        if (value >= 0 && (int32_t)MR32(car + 0x694) > value) MR32(car + 0x694) = (uint32_t)value;
+    }
+    c->eax = eax; c->ecx = ecx; c->edx = edx; c->eip = eip;
+}
