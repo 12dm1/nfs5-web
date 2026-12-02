@@ -16,4 +16,6 @@ fs.copyFileSync('src/play.html', 'dist/play.html');
 fs.mkdirSync('dist/screens/full', { recursive: true });
 for (const f of fs.readdirSync('src/screens')) fs.copyFileSync('src/screens/' + f, 'dist/screens/' + f);
 if (fs.existsSync('../docs/screens')) for (const f of fs.readdirSync('../docs/screens')) fs.copyFileSync('../docs/screens/' + f, 'dist/screens/full/' + f);
+// robots.txt, sitemap.xml, search engines' verification files
+for (const f of fs.readdirSync('src/static')) fs.copyFileSync('src/static/' + f, 'dist/' + f);
 console.log('web/dist OK');

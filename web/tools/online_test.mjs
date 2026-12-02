@@ -1,6 +1,6 @@
 // ON1: two games in headless Chrome on one server, through the Internet mode's menus into one race
 // (runtime/nettest.c NETTEST=online-host|online-join drives the menus, AI drives the cars).
-//   node web/tools/online_test.mjs [--seconds 240] [--port 8079] [--mode 0|1|2] [--players 2] [--env K=V,K=V]
+//   node web/tools/online_test.mjs [--seconds 240] [--port 8079] [--mode 0|1|2|3] [--players 2] [--env K=V,K=V]
 // Prints the games' lines prefixed with their tag and ends with PASS when every game got the race start and its
 // cars moved on both sides (nettest's monitor lines), FAIL otherwise. The server's own log: out/online/.
 import { chromium } from 'playwright-core';
@@ -37,11 +37,25 @@ for (let i = 0; i < PLAYERS; i++) {
   games.push({ tag, page });
   await new Promise(r => setTimeout(r, 3000));         // launches apart (the user's rule for parallel games)
 }
+// --shot '<regex>': a game's line that matches takes that game's next frame 2 s later (out/web/shot_<frame>.rgba, up to 6);
+// --hold <s>: keep the race running that long after PASS (arrests, the end of a pursuit)
+const SHOT = arg('shot', ''), HOLD = +arg('hold', 0);
+let shotsSeen = 0, shots = 0;
 const t0 = Date.now();
-let verdict = null;
-while (Date.now() - t0 < SECONDS * 1000 && !verdict) {
+let verdict = null, passAt = 0;
+while (Date.now() - t0 < SECONDS * 1000 && (!verdict || (verdict === 'PASS' && Date.now() - passAt < HOLD * 1000))) {
   await new Promise(r => setTimeout(r, 2000));
   const all = lines.join('\n');
+  if (SHOT) {
+    const hits = lines.filter(l => new RegExp(SHOT).test(l));
+    for (const l of hits.slice(shotsSeen)) {
+      const g = games.find(x => l.startsWith(`[${x.tag}]`));
+      if (g && shots < 6) { shots++; setTimeout(() => g.page.evaluate(() => { globalThis.stats.shotNext = true; }).catch(() => {}), 2000);
+                            console.log(`[online_test] shot from ${g.tag} for: ${l.slice(0, 120)}`); }
+    }
+    shotsSeen = hits.length;
+  }
+  if (verdict) continue;
   if (/FAIL:/.test(all)) verdict = 'FAIL (a game reported FAIL)';
   const started = games.filter(g => new RegExp(`^\\[${g.tag}\\].*race start received`, 'm').test(all)).length;
   if (started === games.length) {
@@ -55,7 +69,12 @@ while (Date.now() - t0 < SECONDS * 1000 && !verdict) {
     // + every game counted the last race in its own career (nettest.c career_apply)
     const careerDone = () =>
       games.every(g => new RegExp(`^\\[${g.tag}\\].*career: event \\d+ race (\\d+)/\\1 `, 'm').test(all));
-    if (ok && (MODE !== '2' || careerDone())) verdict = 'PASS';
+    // hot pursuit (--mode 3, PUR-W): every game judged a wanted racer (or its player is a cop: NETTEST_CAR / NETTEST_CAR_J
+    // "cop ...") and the joiners moved the host's cops
+    const pursuitDone = () =>
+      games.every(g => new RegExp(`^\\[${g.tag}\\].*(PUR3 pursuit: car \\d+ wanted|PUR9 player cop: .* HumanCop)`, 'm').test(all)) &&
+      games.filter(g => g.tag !== 'H').every(g => new RegExp(`^\\[${g.tag}\\].*NET2: \\d+ cop packets from the host applied`, 'm').test(all));
+    if (ok && (MODE !== '2' || careerDone()) && (MODE !== '3' || pursuitDone())) { verdict = 'PASS'; passAt = Date.now(); console.log('PASS (holding ' + HOLD + ' s)'); }
   }
 }
 console.log(verdict || 'FAIL (timeout)');

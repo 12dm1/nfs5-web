@@ -72,8 +72,12 @@ static void *monitor(void *u){
         if (comms() && !menus && g_inrace == 0 && slot >= 0 && slot < 8){
             g_inrace = 1; LOG("race start received: slot %d, %d members", slot, members());
         }
-        if (g_inrace && slot >= 0 && slot < 8 && getenv("NETTEST_AI"))
-            MR32(CARINFO + (uint32_t)slot * 0x580u + CI_AIDRIVE) = 1;
+        /* AI drives the own car: its dense race index (0065741C), not the slot - with a gap in the slots (a bot left
+         * before the joiner came) slot 3 is car 1 and block 3 another car's (PC NET1 "AIDRIVE at the own car index") */
+        if (g_inrace && slot >= 0 && slot < 8 && getenv("NETTEST_AI")){
+            const uint32_t own = MR32(0x0065741Cu);
+            if (own < 16u) MR32(CARINFO + own * 0x580u + CI_AIDRIVE) = 1;
+        }
         if (now_s() - last < 3.0) continue;
         last = now_s();
         char cars[200]; int o = 0; cars[0] = 0;
@@ -361,6 +365,23 @@ static void online_auto(CPU *c){
         break;
     }
 }
+/* NETTEST_CAR (the creator) / NETTEST_CAR_J (the joiners) = part of a car list row, any case: the online game's car
+ * (PUR-W: "cop 993" = a player cop in an online hot pursuit) */
+static void net_car(CPU *c){
+    const char *want = getenv(g_role == 1 ? "NETTEST_CAR" : "NETTEST_CAR_J");
+    if (!want || !*want) return;
+    uint32_t nm = gstr("zMergedList.Car"), acc = call_guest(c, FIND_ACC, 1, &nm);
+    if (!acc){ LOG("net car: no zMergedList.Car accessor"); return; }
+    int n = (int)thiscall(c, acc, vfn(acc, 0x24), 0, NULL);
+    for (int i = 0; i < n && i < 256; i++){
+        uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
+        if (!sp) continue;
+        char low[128]; const char *t = (const char*)g_mem + sp; int k = 0;
+        for (; t[k] && k < 127; k++) low[k] = (char)tolower((unsigned char)t[k]); low[k] = 0;
+        if (strstr(low, want)){ set_index(c, acc, i); LOG("net car: row %d/%d '%.40s'", i, n, t); return; }
+    }
+    LOG("net car: no '%s' in %d rows", want, n);
+}
 static void host_mode(CPU *c){
     {   /* the track (PC net_autotest.cpp PickTrack): NETTEST_TRACK = part of its name, else the list's current row */
         uint32_t t = accessor(c, "Track1.Track", 0x005DB2A0u);
@@ -372,7 +393,7 @@ static void host_mode(CPU *c){
             if (r >= 0) set_index(c, t, r);
         }
     }
-    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 2 career */
+    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 2 career, 3 hot pursuit */
     if (!m) return;
     uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL);
     if (pm){ set_index(c, pm, atoi(m)); LOG("race mode %s", m); }
@@ -395,7 +416,10 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
         command(c, fe, "SETNAMETHENBACK"); st = 2; t0 = now_s(); break;
     case 2:
         if (vt != VT_MAIN || in < 3) break;
-        command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, "quickrace", 0); st = 3; t0 = now_s(); break;
+        /* NETTEST_HP=1: the Hot Pursuit entry of the Single Player menu (PUR-W) instead of Quick Race */
+        if (getenv("NETTEST_HP")){ command(c, fe, "SETTYPEHOTPURSUIT"); navigate(c, fe, "hotpursuit", 0); }
+        else { command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, "quickrace", 0); }
+        st = 3; t0 = now_s(); break;
     case 3: {
         if (in < 5) break;
         const int n = getenv("NETTEST_OPP") ? atoi(getenv("NETTEST_OPP")) : 15;
@@ -444,7 +468,13 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
           /* NETTEST_PICK2: the next races' picks (the quick race screen again: state 3 sets them and plays) */
           if (again > 0 && vt && now_s() - t0 > 4.0){
               again--; LOG("quickrace: again (%d more)", again);
-              if (getenv("NETTEST_PICK2")){ setenv("NETTEST_PICK", getenv("NETTEST_PICK2"), 1); st = 3; t0 = now_s() - 5.0; }
+              if (getenv("NETTEST_PICK2")){ 
+#ifdef _WIN32
+                  _putenv_s("NETTEST_PICK", getenv("NETTEST_PICK2"));
+#else
+                  setenv("NETTEST_PICK", getenv("NETTEST_PICK2"), 1);
+#endif
+                   st = 3; t0 = now_s() - 5.0; }
               else { command(c, fe, "PLAYGAME"); st = 4; } } }
         break;
     }
@@ -460,7 +490,7 @@ static void fe_tick(CPU *c){
     if (g_role == 3){ qr_tick(c, fe, vt); g_busy = 0; return; }
     if (g_online && online_tick(c, fe, vt)){ g_busy = 0; return; }
     if (g_role == 1){
-        if (phase == 0 && vt == VT_CREATE && slot >= 0){ phase = 1; since = t; LOG("create screen, slot %d", slot); if (g_online) host_mode(c); }
+        if (phase == 0 && vt == VT_CREATE && slot >= 0){ phase = 1; since = t; LOG("create screen, slot %d", slot); if (g_online) host_mode(c); net_car(c); }
         if (phase == 1 && t - since > 2.0){
             int all = (int)call_guest(c, CANSTART, 0, NULL), m = members();
             if (!(all && m >= g_players && (g_humans < 0 || g_humans >= g_players))) all_since = 0;
@@ -472,7 +502,7 @@ static void fe_tick(CPU *c){
         if (phase == 2 && vt == VT_CREATE && MR32(SIMTICK) > 64 && MR32(SIMTICK) != raced && g_dir[0]){
             raced = MR32(SIMTICK); phase = 1; since = t + 5.0; all_since = 0; LOG("back on the create screen: next race (%s)", g_dir); }
     } else {
-        if (phase == 0 && vt == VT_JOIN && slot >= 0 && cbyte(0xBC)){ phase = 1; since = t; LOG("join screen, slot %d", slot); }
+        if (phase == 0 && vt == VT_JOIN && slot >= 0 && cbyte(0xBC)){ phase = 1; since = t; LOG("join screen, slot %d", slot); net_car(c); }
         if (phase == 1 && t - since > 3.0 && slot >= 0 && slot < 8 && cbyte(0xBC)){
             if (!MR32(CARINFO + (uint32_t)slot * 0x580u + CI_READY) && t - last_ready > 3.0){ last_ready = t; command(c, fe, "READY"); }
         }

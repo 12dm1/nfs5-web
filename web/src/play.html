@@ -2,9 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>NFS5 Reforged</title>
+<title>Need for Speed: Porsche Unleashed – Play in Browser | NFS5 Reforged</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Need for Speed: Porsche Unleashed in the browser">
+<meta name="description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 19 High Stakes tracks, up to 15 opponents and online races.">
+<link rel="canonical" href="https://nfs5-reforged.duckdns.org/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="NFS5 Reforged">
+<meta property="og:title" content="Need for Speed: Porsche Unleashed – Play in Browser | NFS5 Reforged">
+<meta property="og:description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 19 High Stakes tracks, up to 15 opponents and online races.">
+<meta property="og:url" content="https://nfs5-reforged.duckdns.org/">
+<meta property="og:image" content="https://nfs5-reforged.duckdns.org/screens/full/race-train.jpg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="844">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "Do I have to install anything?", "acceptedAnswer": {"@type": "Answer", "text": "No. Press PLAY and the game loads in the browser. The first start takes longer, later ones are quick."}}, {"@type": "Question", "name": "Which browsers and devices work?", "acceptedAnswer": {"@type": "Answer", "text": "Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad."}}, {"@type": "Question", "name": "Do I need an account?", "acceptedAnswer": {"@type": "Answer", "text": "No. A guest’s saves stay in the browser. An account keeps your career in the cloud, so you can continue on another device."}}, {"@type": "Question", "name": "Can I play with a gamepad or on a phone?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Gamepads work in menus and races, and phones and tablets have touch controls."}}, {"@type": "Question", "name": "Is there multiplayer?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Online has races between players, races with bots and career tournaments."}}, {"@type": "Question", "name": "Is it an official game?", "acceptedAnswer": {"@type": "Answer", "text": "No. This is a fan project. It is not affiliated with Electronic Arts or Porsche."}}]}</script>
 <style>
   :root { --bg: #0b0b0c; --fg: #e8e6e3; --dim: #8a8784; --red: #c8102e; --red-hi: #e01b3a; --yellow: #ffcc00; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -34,6 +45,13 @@
   #new li { background: #141416; border-left: 3px solid var(--red); border-radius: 4px; padding: 10px 12px; }
   #new b { display: block; font-weight: 800; font-style: italic; margin-bottom: 2px; }
   #new span { color: var(--dim); font-size: 13px; }
+  #sub { margin: -18px 0 0; color: var(--dim); font-size: 16px; }
+  #about { width: 100%; max-width: 860px; text-align: left; }
+  #about h2 { margin: 0 0 14px; font-size: 13px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); text-align: center; }
+  #about p + h2 { margin-top: 28px; }
+  #about h3 { margin: 14px 0 2px; font-size: 15px; font-weight: 700; }
+  #about p { margin: 0; color: var(--dim); }
+  #about p b { color: var(--fg); font-weight: 600; }
   /* CLOUD1: the account line and the dialogs (play.ts) */
   #acct { color: var(--dim); font-size: 14px; min-height: 1.6em; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; }
   #acct b { color: var(--fg); }
@@ -87,6 +105,7 @@
 <body>
 <main>
   <h1>NFS5 <span>Reforged</span></h1>
+  <p id="sub">Need for Speed: Porsche Unleashed in your browser</p>
   <a id="play" href="/game">PLAY</a>
   <div id="acct" aria-live="polite"></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
@@ -108,6 +127,23 @@
       <li><b>Graphics</b><span>Metallic paint with clear coat, live reflections on the cars in races and in the showroom, MSAA, double draw distance, top texture detail</span></li>
       <li><b>Controls</b><span>Gamepad with rumble, touch controls, phone keyboard, menus by keyboard and gamepad</span></li>
     </ul>
+  </section>
+  <section id="about" aria-labelledby="about-h">
+    <h2 id="about-h">About the game</h2>
+    <p>NFS5 Reforged runs the PC racing game <b>Need for Speed: Porsche Unleashed</b> (2000, also known as Porsche 2000) in the browser. Press PLAY for the career, quick races and online races, with no install.</p>
+    <h2>Questions and answers</h2>
+    <h3>Do I have to install anything?</h3>
+    <p>No. Press PLAY and the game loads in the browser. The first start takes longer, later ones are quick.</p>
+    <h3>Which browsers and devices work?</h3>
+    <p>Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad.</p>
+    <h3>Do I need an account?</h3>
+    <p>No. A guest’s saves stay in the browser. An account keeps your career in the cloud, so you can continue on another device.</p>
+    <h3>Can I play with a gamepad or on a phone?</h3>
+    <p>Yes. Gamepads work in menus and races, and phones and tablets have touch controls.</p>
+    <h3>Is there multiplayer?</h3>
+    <p>Yes. Online has races between players, races with bots and career tournaments.</p>
+    <h3>Is it an official game?</h3>
+    <p>No. This is a fan project. It is not affiliated with Electronic Arts or Porsche.</p>
   </section>
   <a id="src" href="https://github.com/12dm1/nfs5-web" rel="noopener">Source code on GitHub</a>
 </main>

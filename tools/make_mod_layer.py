@@ -15,6 +15,14 @@ ALIASES = {
     'GameData/Sounds/trackext.viv': 'GameData/Sounds/track.viv',
     'GameData/Sounds/zzzwzzz_mod.viv': 'GameData/Sounds/zzzwzzz.viv',
 }
+# PUR-W Hot Pursuit (runtime/pu_pur.c): the NFS4 sirens (regional), the radio banks and the menu entry's layouts
+for _b in ['SND_cop', 'SND_cop_de', 'SND_cop_fr', 'SND_cop_uk', 'SND_cop_us']:
+    ALIASES[f'GameData/Sounds/{_b}.bnk'] = f'GameData/Sounds/{_b}.bnk'
+    ALIASES[f'GameData/Sounds/Lil{_b}.bnk'] = f'GameData/Sounds/Lil{_b}.bnk'
+for _b in ['SND_radio', 'SND_radio_uk', 'SND_radio_de', 'SND_radio_fr']:
+    ALIASES[f'GameData/Sounds/{_b}.bnk'] = f'GameData/Sounds/{_b}.bnk'
+for _l in ['singleplayer.lay', 'HotPursuit.lay']:
+    ALIASES[f'FEData/Layouts/{_l}'] = f'FEData/Layouts/{_l}'
 
 def put(src, out, rel):
     dst = os.path.join(out, rel)

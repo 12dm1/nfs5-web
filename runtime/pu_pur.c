@@ -1,0 +1,357 @@
+/* PUR-W: the PC mod's Hot Pursuit (cop AI, rules, sirens, light bars, HUD, radio, the menu entry) in the browser.
+ * The PC sources live in runtime/ext/pur_*.cpp (docs/tasks/PUR-W-web-pursuit.md); this file is their way into the lifted
+ * game: the overrides that stand where the PC wrapper redirected a call or a vtable slot, the instruction hooks that stand
+ * for its code byte patches, and the guest calls the C++ side makes (pur_call / pur_orig).
+ *
+ * A PC call redirect touched one call site; an override catches every caller, so each one asks the return address on
+ * the guest stack (the lifted code pushes the real one) and runs the stock body for any other caller.
+ * Wasm only: the C++ side reads game memory through plain pointers (g_mem is 0 there); the native build keeps the stock game. */
+#include <stdio.h>
+#include <string.h>
+#include "cpu.h"
+#include "decls.h"
+
+void dispatch_indirect(CPU *c, uint32_t target);
+uint32_t gheap_alloc(int kind, uint32_t size, int zero);
+#ifdef __wasm__
+int host_vk_down(int vk);         /* runtime/web/input_web.c */
+#endif
+
+/* runtime/ext/pur_*.cpp */
+void pur_init(void);
+int pur_copai_on(void); void pur_copai_chase(uint32_t state);
+int pur_copai_director_on(void); int pur_copai_spawn_pick(uint32_t A);
+void pur_copai_spawn_place(int car, int slice, int dir, int dir2, int moving);
+int pur_copai_lane_on(void); int pur_copai_lane_test(int car);
+int pur_rules_on(void); void pur_rules_scheduler(void); int pur_rules_limit_on(void); float pur_rules_limit(void);
+int pur_rules_detector_on(uint32_t vtable); void pur_rules_detector(uint32_t P);
+int pur_fx_flag(int which); uint32_t pur_fx_bank_name(void); int pur_fx_siren_slot(void); int pur_fx_cops_wanted(void);
+void pur_fx_update_lights(uint32_t self); void pur_fx_glow(uint32_t rec, int matrix, int a3, float intensity);
+int pur_fx_cheat_race_type(int bit); int pur_fx_cheat_cops(int bit);
+int pur_fx_track_rec(int mode, uint32_t a, uint32_t b, uint32_t c, uint32_t d); int pur_fx_cop_model(int id);
+void pur_fx_records(uint32_t self); int pur_fx_car_inst(uint32_t self, const uint32_t *a);
+void pur_fx_classify(int car); void pur_fx_player_audio(int k); void pur_fx_lap(int car);
+void pur_fx_board_value(uint32_t self, const uint32_t *a); void pur_fx_hud_flush(void);
+void pur_fx_load_banks(void); void pur_fx_siren_start(int ch, int super);
+void pur_fx_siren_voice(int idx, int vol, int a3, int a4, int a5);
+int pur_radio_on(void); void pur_radio_after_banks(void); void pur_radio_free_banks(void); void pur_radio_audio_update(void);
+int pur_menu_on(void); void pur_menu_dispatch(uint32_t self, uint32_t cmd); void pur_menu_track_lists(void);
+const char *pur_menu_string(uint32_t id);
+void pur_net_after_build(void); void pur_net_host_send(uint32_t link); void pur_net_packet(uint32_t msg);
+int pur_net_cop_fresh(int idx); void pur_net_fed_car(uint32_t car);
+int pur_net_own_flags(void); void pur_cop_cars_add(void); int pur_cop_cars_installed(int id);
+void sub_004f3e40_orig(CPU *); void sub_004f4450_orig(CPU *);
+
+#define RETURN_NAME 0x006E2F00u      /* patches/exe_v35.txt: the screen the frontend reopens after a Quick Race */
+
+static CPU *g_pc;
+static uint32_t g_esp;              /* the guest esp at the innermost override's entry */
+static int g_on = -1;               /* -1: not started yet */
+
+#ifdef __wasm__
+int pur_key_down(int vk){ return host_vk_down(vk); }
+#else
+int pur_key_down(int vk){ (void)vk; return 0; }
+#endif
+uint32_t pur_esp(void){ return g_esp; }
+
+/* every override and hook comes in here first: the CPU for the guest calls, the start-up on the first one */
+static int enter(CPU *c){
+    g_pc = c;
+    if (g_on < 0){
+        if (!MR8(RETURN_NAME)) memcpy(g_mem + RETURN_NAME, "quickrace", 10);
+#ifdef __wasm__
+        g_on = 1;
+        pur_init();
+#else
+        g_on = 0;
+#endif
+    }
+    return g_on;
+}
+int pur_enter(CPU *c){ return enter(c); }
+
+/* ---- the C++ side's guest calls ---- */
+static uint32_t call_with(CPU *c, void (*fn)(CPU *), uint32_t target, uint32_t ecx, const uint32_t *args, int n){
+    const uint32_t sp = c->esp, keep = c->ecx;
+    for (int i = n - 1; i >= 0; i--) PUSH32(args[i]);
+    PUSH32(0);
+    c->ecx = ecx;
+    if (fn) fn(c); else dispatch_indirect(c, target);
+    const uint32_t r = c->eax;
+    c->esp = sp; c->ecx = keep;
+    return r;
+}
+uint32_t pur_call(uint32_t fn, uint32_t ecx, const uint32_t *args, int n){
+    return g_pc ? call_with(g_pc, NULL, fn, ecx, args, n) : 0;
+}
+float pur_call_f(uint32_t fn, uint32_t ecx, const uint32_t *args, int n){
+    if (!g_pc) return 0.0f;
+    CPU *c = g_pc;
+    call_with(c, NULL, fn, ecx, args, n);
+    const float r = (float)ST(0);
+    FPOP();
+    return r;
+}
+static void (*orig_of(uint32_t fn))(CPU *){
+    switch (fn){
+    case 0x0040CF70u: return sub_0040cf70_orig;
+    case 0x00405440u: return sub_00405440_orig;
+    case 0x00407890u: return sub_00407890_orig;
+    case 0x00402790u: return sub_00402790_orig;
+    case 0x00406720u: return sub_00406720_orig;
+    case 0x0040AF60u: return sub_0040af60_orig;
+    case 0x00403990u: return sub_00403990_orig;
+    case 0x00439360u: return sub_00439360_orig;
+    case 0x0043CDD0u: return sub_0043cdd0_orig;
+    case 0x004D8790u: return sub_004d8790_orig;
+    case 0x004FC0B0u: return sub_004fc0b0_orig;
+    case 0x004F43A0u: return sub_004f43a0_orig;
+    case 0x00433A20u: return sub_00433a20_orig;
+    case 0x004EE3B0u: return sub_004ee3b0_orig;
+    case 0x0040F160u: return sub_0040f160_orig;
+    case 0x004A7660u: return sub_004a7660_orig;
+    case 0x00416310u: return sub_00416310_orig;
+    case 0x004312B0u: return sub_004312b0_orig;
+    case 0x0041A330u: return sub_0041a330_orig;
+    case 0x004A8CD0u: return sub_004a8cd0_orig;
+    case 0x004AAE90u: return sub_004aae90_orig;
+    case 0x004AAFB0u: return sub_004aafb0_orig;
+    case 0x004B0D70u: return sub_004b0d70_orig;
+    case 0x004A6B80u: return sub_004a6b80_orig;
+    case 0x004A8120u: return sub_004a8120_orig;
+    case 0x0050D6D0u: return sub_0050d6d0_orig;
+    case 0x004FBC10u: return sub_004fbc10_orig;
+    case 0x00490140u: return sub_00490140_orig;
+    default: return NULL;
+    }
+}
+uint32_t pur_orig(uint32_t fn, uint32_t ecx, const uint32_t *args, int n){
+    if (!g_pc) return 0;
+    void (*o)(CPU *) = orig_of(fn);
+    if (!o){ fprintf(stderr, "[pur] no stock body for %08x\n", fn); return call_with(g_pc, NULL, fn, ecx, args, n); }
+    return call_with(g_pc, o, fn, ecx, args, n);
+}
+float pur_orig_f(uint32_t fn, uint32_t ecx, const uint32_t *args, int n){
+    if (!g_pc) return 0.0f;
+    CPU *c = g_pc;
+    pur_orig(fn, ecx, args, n);
+    const float r = (float)ST(0);
+    FPOP();
+    return r;
+}
+
+/* ---- overrides ---- */
+#define RET (MR32(c->esp))
+#define ARG(i) (MR32(c->esp + 4u + 4u * (uint32_t)(i)))
+#define ARGF(i) (*(float *)(g_mem + c->esp + 4u + 4u * (uint32_t)(i)))
+/* the C++ hook runs with g_esp = this frame; the function returns as the stock one would (cdecl: ret, thiscall: ret 4n) */
+#define IN() const uint32_t _esp0 = g_esp; g_esp = c->esp; g_pc = c
+#define OUT(pop) do { g_esp = _esp0; g_pc = c; POP32(c->eip); c->esp += 4u * (pop); } while (0)
+
+/* cop AI: the chase state's update (vtable 005B26C8 slot 0), fastcall(state) */
+void sub_0040cf70(CPU *restrict c){
+    if (!enter(c) || !pur_copai_on()){ sub_0040cf70_orig(c); return; }
+    IN(); pur_copai_chase(c->ecx); OUT(0);
+}
+/* the spawn picker, fastcall(A) from 0040405E */
+void sub_00405440(CPU *restrict c){
+    if (RET != 0x00404063u || !enter(c) || !pur_copai_director_on()){ sub_00405440_orig(c); return; }
+    IN(); const int r = pur_copai_spawn_pick(c->ecx); c->eax = (uint32_t)r; OUT(0);
+}
+/* the spawn placement, cdecl(car, slice, dir, dir2, moving) from 00404238 */
+void sub_00407890(CPU *restrict c){
+    if (RET != 0x0040423Du || !enter(c) || !pur_copai_director_on()){ sub_00407890_orig(c); return; }
+    IN(); pur_copai_spawn_place((int)ARG(0), (int)ARG(1), (int)ARG(2), (int)ARG(3), (int)ARG(4)); OUT(0);
+}
+/* the puppet's lane test, cdecl(car) from 00402A72 */
+void sub_00402790(CPU *restrict c){
+    if (RET != 0x00402A77u || !enter(c) || !pur_copai_lane_on()){ sub_00402790_orig(c); return; }
+    IN(); const int r = pur_copai_lane_test((int)ARG(0)); c->eax = (uint32_t)r; OUT(0);
+}
+/* rules: the AI scheduler, from the sim step at 004150A9 */
+void sub_00406720(CPU *restrict c){
+    if (RET != 0x004150AEu || !enter(c) || !pur_rules_on()){ sub_00406720_orig(c); return; }
+    IN(); pur_rules_scheduler(); OUT(0);
+}
+/* the offence detector's speed limit (st0), from 004039A4 */
+void sub_0040af60(CPU *restrict c){
+    if (RET != 0x004039A9u || !enter(c) || !pur_rules_limit_on()){ sub_0040af60_orig(c); return; }
+    IN(); const float v = pur_rules_limit(); FPUSH(v); OUT(0);
+}
+/* the offence detector, thiscall(P), slot 2 of the perp vtables */
+void sub_00403990(CPU *restrict c){
+    if (!enter(c) || !c->ecx || !pur_rules_detector_on(MR32(c->ecx))){ sub_00403990_orig(c); return; }
+    IN(); pur_rules_detector(c->ecx); OUT(0);
+}
+/* fx: R3DCar::UpdateLights, thiscall(self) (vtable slot 005B3638) */
+void sub_00439360(CPU *restrict c){
+    if (!enter(c) || !pur_fx_flag(3)){ sub_00439360_orig(c); return; }
+    IN(); pur_fx_update_lights(c->ecx); OUT(0);
+}
+/* the glow quad, cdecl(rec, matrix, a3, intensity) from 0043DA77 / 0043DD62 */
+void sub_0043cdd0(CPU *restrict c){
+    if ((RET != 0x0043DA7Cu && RET != 0x0043DD67u) || !enter(c) || !pur_fx_flag(4)){ sub_0043cdd0_orig(c); return; }
+    IN(); pur_fx_glow(ARG(0), (int)ARG(1), (int)ARG(2), ARGF(3)); OUT(0);
+}
+/* the cheat bits, cdecl(bit) -> al: RACE_TYPE (004EB4FF) and the cops of a race setup (004ED1A7) */
+void sub_004d8790(CPU *restrict c){
+    const uint32_t r = RET;
+    if ((r != 0x004EB504u && r != 0x004ED1ACu) || !enter(c) || !pur_fx_flag(5)){ sub_004d8790_orig(c); return; }
+    IN();
+    const int v = r == 0x004EB504u ? pur_fx_cheat_race_type((int)ARG(0)) : pur_fx_cheat_cops((int)ARG(0));
+    c->eax = (c->eax & 0xFFFFFF00u) | (uint32_t)(v & 0xFF);
+    OUT(0);
+}
+/* the track record of the race setup, cdecl(mode, a, b, c, d) from 004ED1D9 */
+void sub_004fc0b0(CPU *restrict c){
+    if (RET != 0x004ED1DEu || !enter(c) || !pur_fx_flag(5)){ sub_004fc0b0_orig(c); return; }
+    IN(); c->eax = (uint32_t)pur_fx_track_rec((int)ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)); OUT(0);
+}
+/* the cop car's model, cdecl(id) from 004ED203 */
+void sub_004f43a0(CPU *restrict c){
+    if (RET != 0x004ED208u || !enter(c) || !pur_fx_flag(5)){ sub_004f43a0_orig(c); return; }
+    IN(); c->eax = (uint32_t)pur_fx_cop_model((int)ARG(0)); OUT(0);
+}
+/* the results' track records, thiscall(self) (vtable slot 005B32B8) */
+void sub_00433a20(CPU *restrict c){
+    if (!enter(c) || !pur_fx_flag(8)){ sub_00433a20_orig(c); return; }
+    IN(); pur_fx_records(c->ecx); OUT(0);
+}
+/* the player's car instance, thiscall(self, rec, 6 more) from the setup serialiser */
+void sub_004ee3b0(CPU *restrict c){
+    const uint32_t r = RET;
+    if ((r != 0x004EB857u && r != 0x004EB916u && r != 0x004EB9A5u) || !enter(c) || !pur_fx_flag(5)){ sub_004ee3b0_orig(c); return; }
+    IN();
+    uint32_t a[7];
+    for (int i = 0; i < 7; i++) a[i] = ARG(i);
+    c->eax = (uint32_t)pur_fx_car_inst(c->ecx, a);
+    OUT(7);
+}
+/* the car classification, cdecl(car) from 00411241 */
+void sub_0040f160(CPU *restrict c){
+    if (RET != 0x00411246u || !enter(c) || !pur_fx_flag(5)){ sub_0040f160_orig(c); return; }
+    IN(); pur_fx_classify((int)ARG(0)); OUT(0);
+}
+/* a local player's car audio, cdecl(k) from 004A8225 */
+void sub_004a7660(CPU *restrict c){
+    if (RET != 0x004A822Au || !enter(c) || !pur_fx_flag(5)){ sub_004a7660_orig(c); return; }
+    IN(); pur_fx_player_audio((int)ARG(0)); OUT(0);
+}
+/* the lap update, cdecl(car) from 00416A14 */
+void sub_00416310(CPU *restrict c){
+    if (RET != 0x00416A19u || !enter(c) || !pur_fx_flag(5)){ sub_00416310_orig(c); return; }
+    IN(); pur_fx_lap((int)ARG(0)); OUT(0);
+}
+/* a text visual's draw, thiscall(self, text, a, b, c) from the position board 0042B4CC */
+void sub_004312b0(CPU *restrict c){
+    if (RET != 0x0042B4D1u || !enter(c) || !pur_fx_flag(5)){ sub_004312b0_orig(c); return; }
+    IN();
+    uint32_t a[4];
+    for (int i = 0; i < 4; i++) a[i] = ARG(i);
+    pur_fx_board_value(c->ecx, a);
+    OUT(4);
+}
+/* the HUD text flush, cdecl() from 00425B1A (after the wrong-way message) */
+void sub_0041a330(CPU *restrict c){
+    if (RET != 0x00425B1Fu || !enter(c) || !pur_fx_flag(6)){ sub_0041a330_orig(c); return; }
+    IN(); pur_fx_hud_flush(); OUT(0);
+}
+/* the race sound banks, cdecl() from 004B6849 */
+void sub_004a8cd0(CPU *restrict c){
+    if (RET != 0x004B684Eu || !enter(c) || !pur_fx_flag(2)){ sub_004a8cd0_orig(c); return; }
+    IN(); pur_fx_load_banks(); OUT(0);
+}
+/* a siren's start, cdecl(channel, super) from 004A75E9 / 004A7D51 */
+void sub_004aae90(CPU *restrict c){
+    if ((RET != 0x004A75EEu && RET != 0x004A7D56u) || !enter(c) || !pur_fx_flag(2)){ sub_004aae90_orig(c); return; }
+    IN(); pur_fx_siren_start((int)ARG(0), (int)ARG(1)); OUT(0);
+}
+/* a siren's voice update, cdecl(idx, vol, a3, a4, a5) from 004A7628 / 004A7D74 */
+void sub_004aafb0(CPU *restrict c){
+    if ((RET != 0x004A762Du && RET != 0x004A7D79u) || !enter(c) || !pur_fx_flag(7)){ sub_004aafb0_orig(c); return; }
+    IN(); pur_fx_siren_voice((int)ARG(0), (int)ARG(1), (int)ARG(2), (int)ARG(3), (int)ARG(4)); OUT(0);
+}
+/* radio: the pump right after the race banks (004B684E), the race bank free (004A8B35), the race audio update (004150E3) */
+void sub_004b0d70(CPU *restrict c){
+    if (RET != 0x004B6853u || !enter(c) || !pur_radio_on()){ sub_004b0d70_orig(c); return; }
+    IN(); pur_radio_after_banks(); OUT(0);
+}
+void sub_004a6b80(CPU *restrict c){
+    if (RET != 0x004A8B3Au || !enter(c) || !pur_radio_on()){ sub_004a6b80_orig(c); return; }
+    IN(); pur_radio_free_banks(); OUT(0);
+}
+void sub_004a8120(CPU *restrict c){
+    if (RET != 0x004150E8u || !enter(c) || !pur_radio_on()){ sub_004a8120_orig(c); return; }
+    IN(); pur_radio_audio_update(); OUT(0);
+}
+/* menu: the FE command dispatcher, thiscall(cmd) */
+void sub_0050d6d0(CPU *restrict c){
+    if (!enter(c) || !pur_menu_on()){ sub_0050d6d0_orig(c); return; }
+    IN(); pur_menu_dispatch(c->ecx, ARG(0)); OUT(1);
+}
+/* the track lists, cdecl(): the stock rebuild, then Hot Pursuit's exclusions */
+void sub_004fbc10(CPU *restrict c){
+    sub_004fbc10_orig(c);
+    if (!enter(c) || !pur_menu_on()) return;
+    const uint32_t _esp0 = g_esp; g_esp = c->esp; pur_menu_track_lists(); g_esp = _esp0; g_pc = c;
+}
+/* 004E06D0 (runtime/pu_ext.c): the menu's strings 30101..30103, a guest copy each */
+uint32_t pur_string(CPU *c, uint32_t id){
+    if (id < 30101u || id > 30103u || !enter(c) || !pur_menu_on()) return 0;
+    static uint32_t copy[3];
+    const char *s = pur_menu_string(id);
+    if (!s) return 0;
+    if (!copy[id - 30101u]){
+        const uint32_t n = (uint32_t)strlen(s) + 1;
+        copy[id - 30101u] = gheap_alloc(1, n, 1);
+        memcpy(g_mem + copy[id - 30101u], s, n);
+    }
+    return copy[id - 30101u];
+}
+
+/* ---- online hot pursuit (runtime/ext/pur_net_pursuit.cpp; calls from the ON1 overrides in runtime/pu_net.c) ---- */
+#define NET_CALL(expr) do { if (!enter(c)) break; const uint32_t _e = g_esp, _a = c->eax; g_esp = c->esp; expr; g_esp = _e; g_pc = c; c->eax = _a; } while (0)
+void pur_net_build(CPU *c){ NET_CALL(pur_net_after_build()); }          /* 0048D6A0 from 004B5051, after ON1's slot fixes */
+void pur_net_send(CPU *c, uint32_t link){ NET_CALL(pur_net_host_send(link)); }   /* after the own car state (0055D4D0) */
+void pur_net_fed(CPU *c, uint32_t car){ NET_CALL(pur_net_fed_car(car)); }        /* 004A0DF0: a car got its state */
+/* 0055D4D0 before the send: byte [2] of the own BE car state = a player cop's siren (the others' light bar) */
+void pur_net_flags(CPU *c, uint32_t buf){ int f = -1; NET_CALL(f = pur_net_own_flags()); if (f >= 0) MR8(buf + 2u) = (uint8_t)f; }
+/* N1 cop cars (runtime/ext/pur_cop_cars.cpp): 004F3E40 rebuilds the car lists, then the police cars join the catalogue */
+void sub_004f3e40(CPU *restrict c){ sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); }
+/* 004F4450(id): is this car installed? A police car is (stock searches 006919F0, which holds none) */
+void sub_004f4450(CPU *restrict c){
+    const int id = (int)ARG(0);
+    sub_004f4450_orig(c);
+    if ((c->eax & 0xFFu) || !enter(c)) return;
+    if (pur_cop_cars_installed(id)) c->eax = (c->eax & ~0xFFu) | 1u;
+}
+/* 00490140(car index) from 0049B9C8: the host's cops count as fresh (0) on a client, so the physics tick moves them */
+void sub_00490140(CPU *restrict c){
+    if (RET != 0x0049B9CDu || !enter(c) || !pur_net_cop_fresh((int)ARG(0))){ sub_00490140_orig(c); return; }
+    c->eax = 0; POP32(c->eip);
+}
+
+/* ---- instruction hooks (runtime/pu_hooks.c) ---- */
+void pur_hook(CPU *c, uint32_t ip){
+    if (!enter(c)) {
+        if (ip == 0x004ED279u && c->ebx >= 4u) c->ebx = 0x10u;      /* the stock 4 cops (patched cmp ebx, 10h) */
+        return;
+    }
+    switch (ip){
+    case 0x0048F61Eu: { const uint32_t a = c->eax, d = c->edx; pur_net_packet(c->ebx); g_pc = c; c->eax = a; c->edx = d; break; }   /* a received BE packet */
+    case 0x004ED1D9u: {        /* before the track record call: [esp+30h] = the cop count (PC: mov [esp+30h], 4 -> n) */
+        const int n = pur_fx_cops_wanted();
+        if (n >= 0) MR32(c->esp + 0x30u) = (uint32_t)n;
+        break; }
+    case 0x004ED279u: {        /* the cop loop's end: cmp ebx, 10h (patched from 4) leaves it when ebx reaches the count */
+        const int n = pur_fx_cops_wanted();
+        if (c->ebx >= (uint32_t)(n >= 0 ? n : 4)) c->ebx = 0x10u;
+        break; }
+    case 0x004AAF2Cu: if (pur_fx_flag(0)) c->eax = (uint32_t)pur_fx_siren_slot(); break;   /* siren start: push eax = the slot */
+    case 0x004AB00Eu: if (pur_fx_flag(0)) c->edx = (uint32_t)pur_fx_siren_slot(); break;   /* siren replay: push edx */
+    case 0x004A8D68u: if (pur_fx_flag(1)) c->edi = pur_fx_bank_name(); break;               /* the race bank's name: SND_cop */
+    }
+}
+
+

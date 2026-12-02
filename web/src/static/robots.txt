@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /data/
+Disallow: /data-manifest
+Disallow: /lan
+Disallow: /nfs5.wasm
+
+Sitemap: https://nfs5-reforged.duckdns.org/sitemap.xml

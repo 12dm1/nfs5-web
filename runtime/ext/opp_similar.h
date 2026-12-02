@@ -17,6 +17,11 @@ typedef struct {
     void (*install)(void *ctx, int slot, const int16_t *ids, int count);
 } OppGame;
 int opp_similar_run(const OppGame *game, int mode);     /* 0: nothing done, use the game's generator */
+/* PUR-W: performance index of a race car setup block's .sim/.ais/parts (police car choice), 0 = no data */
+float opp_similar_setup_index(const uint8_t *part_table, int part_count, const char *sim_dir,
+                              const char *sim, const char *ais, const int32_t *ids, int count);
+float opp_similar_rec_index(const uint8_t *part_table, int part_count, const char *sim_dir,
+                            const uint8_t *rec, const uint32_t *parts, int count, int stock);
 #ifdef __cplusplus
 }
 #endif

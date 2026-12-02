@@ -54,6 +54,7 @@ try {
   for (const s of arg('steps', '').split(',').filter(Boolean)) {
     if (s.startsWith('wait:')) { await page.waitForTimeout(+s.slice(5) * 1000); continue; }
     if (s.startsWith('type:')) { await page.keyboard.type(s.slice(5), { delay: 150 }); continue; }
+    if (s === 'key:SHOT') { await page.evaluate(() => { globalThis.stats.shotNext = true; }).catch(() => {}); continue; }   // the next frame as raw RGBA
     if (s.startsWith('key:')) { await page.keyboard.press(s.slice(4), { delay: 150 }); continue; }
     if (s.startsWith('click:')) {   // click:<x>:<y> in the menus' 640x480
       const [x, y] = s.slice(6).split(':').map(Number), b = await page.locator('canvas').boundingBox();
