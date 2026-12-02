@@ -1040,7 +1040,13 @@ static void downsample(const uint32_t *src, int sw, int sh, uint32_t *dst, int d
 /* one level's pixels into the segment; a texture this segment drew with waits for the next */
 static void tex_write(int slot, int level, int x, int y, int w, int h, const uint32_t *px){
     const uint32_t bytes = (uint32_t)w * (uint32_t)h * 4u;
-    if (bytes > UP_BYTES){ fprintf(stderr, "[gpu] upload of %ux%u is too big\n", w, h); return; }
+    if (bytes > UP_BYTES){
+        /* a picture over the upload area (the loading screen of a 3584x2064 window: 30 MB) goes in strips of rows (PERF-MAC1: it was left out) */
+        const int rows = (int)(UP_BYTES / 2u / ((uint32_t)w * 4u));
+        if (rows < 1){ fprintf(stderr, "[gpu] upload of %ux%u is too big\n", w, h); return; }
+        for (int r = 0; r < h; r += rows) tex_write(slot, level, x, y + r, w, h - r < rows ? h - r : rows, px + (size_t)r * (size_t)w);
+        return;
+    }
     if (g_tex[slot].seg == g_seg_serial || g_nup + bytes > UP_BYTES) seg_publish(0);
     cmd_room(9);
     memcpy(g_up + g_nup, px, bytes);
@@ -1478,11 +1484,43 @@ void r_reshape(int nw){
  * 256x256), so its cost is the thread's time; the thread's spare time is its wait for the page's present (the display's rate
  * or the GPU at 4K). Every half second: one more face while the wait covers 1.5 faces for 2 s; a raise that costs over 10 % of
  * the frame rate goes back (no retry for 30 s); no wait (the thread is the limit) with the rate under the display's drops one.
- * Never under ~15 cubes a second (up to 3 faces for it). The first 3 s of a race view are left alone, frames over 50 ms left out; the count carries over to the next race.
+ * Never under ~15 cubes a second (up to 3 faces for it) while the spare time holds those faces. The first 3 s of a race view are left alone, frames over 50 ms
+ * left out; the count carries over to the next race.
+ * PERF-MAC1 (2026-12-02, MacBook Pro 2019 on battery, 2.4 GHz): the game thread was the limit at 50 fps (20 ms a frame) and that floor still forced 2-3
+ * faces (2.2 ms each) on it: the slower the frame, the more faces.  Now the floor needs spare time, and a thread that stays the limit at one face a
+ * frame under 58 fps draws one every 2nd, 3rd, 4th frame (g_cube_skip); spare time steps back the same way.  Under 57 fps with no wait counts as the limit (was 54).
+ * Each step down in a race waits twice as long before the next step up (15, 30, 60, 120 s): the track's light parts gave faces back that its heavy
+ * parts could not pay for.  Once the draw distance went short (draw_adapt below) the cube stays at one face a frame at most.
  * On by default; ?env=CUBE_ADAPT=0 = one face a frame; ?env=CUBE_FACES=<1..6> fixes the count, CUBELOG=1 logs every 2 s. */
-static int g_cube_n = 2, g_cube_fixed = -1, g_cube_seen;
+static int g_cube_n = 2, g_cube_fixed = -1, g_cube_seen, g_cube_skip = 1, g_cube_tick;
+/* PERF-MAC1 (user 2026-12-02: "automatically"): the race's draw distance, x2 as on the PC (runtime/pu_ext.c draw_x), by the same windows. A race
+ * whose game thread is the limit under 58 fps with the cube near its least (one face every 3rd-4th frame) gives the next races the game's own
+ * distance: the far half cost ~3 ms of 15-20 a frame on a MacBook Pro 2019 on battery (2.4 GHz). Slow half-second windows add 1, others take 0.25
+ * off, 6 decide: 3 s always slow, ~18 s one window in three. Room for two more faces at the display's rate for
+ * 10 s in such a race (the charger back in: the cube is held at one face a frame then, so: 2.5 faces + 1 ms spare at the display's rate) gives x2 back. pu_ext.c takes it at a race's first frame only: nothing pops in a race. Not kept across
+ * page loads. ?env=DRAW_X=<x> fixes the distance, DRAW_AUTO=0 keeps x2. */
+static int g_draw_short;
+int r_draw_short(void){ return g_draw_short; }
+static void draw_adapt(double t, double a, double w, double period, int seen, double settle, int cube_least, double face){
+    static double slow; static int fast;
+    if (!seen){ slow = 0; fast = 0; return; }
+    if (t < settle){ fast = 0; return; }
+    if (!g_draw_short){
+        slow = w < 0.2 && a > 1000.0 / 58.0 && a > period * 1.03 && cube_least ? slow + 1.0 : slow > 0.25 ? slow - 0.25 : 0.0;
+        if (slow >= 6.0){ g_draw_short = 1; slow = 0;
+                        fprintf(stderr, "[draw] the game thread is the limit at %.1f fps: the game's own draw distance from the next race\n", 1000.0 / a); }
+    } else {
+        fast = g_cube_skip == 1 && w > face * 2.5 + 1.0 && a < period * 1.02 ? fast + 1 : 0;
+        if (fast >= 20){ g_draw_short = 0; fast = 0;
+                         fprintf(stderr, "[draw] room to spare at %.1f fps: x2 draw distance again from the next race\n", 1000.0 / a); }
+    }
+}
 static double g_cube_face_ms, g_cube_wait_ms;
-int r_cube_faces_per_frame(void){ g_cube_seen = 1; return g_cube_n; }   /* the race only: pu_cube.c */
+int r_cube_faces_per_frame(void){      /* the race only: pu_cube.c */
+    g_cube_seen = 1;
+    if (g_cube_skip > 1 && ++g_cube_tick % g_cube_skip) return 0;
+    return g_cube_n;
+}
 void r_cube_face_cost(double ms){ g_cube_face_ms = g_cube_face_ms > 0.0 ? g_cube_face_ms * 0.9 + ms * 0.1 : ms; }
 static void cube_adapt(void){
     if (g_cube_fixed < 0){
@@ -1494,12 +1532,12 @@ static void cube_adapt(void){
         if (g_cube_fixed) g_cube_n = g_cube_fixed;
     }
     static double last, win0, sum, wsum, period, settle, block, before, logt;
-    static int cnt, race_frames, good, bad, raised, lg = -1;
+    static int cnt, race_frames, good, bad, raised, drops, lg = -1;
     if (lg < 0){ const char *e = getenv("CUBELOG"); lg = e && *e && *e != '0'; }
     const double t = pf_now(), dt = t - last, wait = g_cube_wait_ms;
     last = t;
     const int seen = g_cube_seen; g_cube_seen = 0;
-    if (seen && race_frames == 0) settle = t + 3000.0;      /* a race view begins: shaders, uploads */
+    if (seen && race_frames == 0){ settle = t + 3000.0; drops = 0; }      /* a race view begins: shaders, uploads */
     race_frames = seen ? race_frames + 1 : 0;
     if (dt <= 0.0 || dt > 50.0) return;                      /* a load or a hitch */
     sum += dt; wsum += wait; cnt++;
@@ -1510,22 +1548,31 @@ static void cube_adapt(void){
     if (n < 10) return;
     period = period > 0.0 ? period * 1.001 : a;              /* the display's rate: the best of late */
     if (a < period) period = a;
-    if (lg && seen && t - logt >= 2000.0){ logt = t; fprintf(stderr, "[cube] %d faces: %.1f fps (display %.1f), wait %.2f ms a frame, a face %.2f ms\n", g_cube_n, 1000.0 / a, 1000.0 / period, w, g_cube_face_ms); }
-    if (g_cube_fixed || !seen || t < settle){ good = bad = raised = 0; return; }
-    const int was = g_cube_n;
+    if (lg && seen && t - logt >= 2000.0){ logt = t; fprintf(stderr, "[cube] %d faces every %d frames: %.1f fps (display %.1f), wait %.2f ms a frame, a face %.2f ms\n", g_cube_n, g_cube_skip, 1000.0 / a, 1000.0 / period, w, g_cube_face_ms); }
     const double face = g_cube_face_ms > 0.0 ? g_cube_face_ms : 1.0;
+    draw_adapt(t, a, w, period, seen, settle, g_cube_fixed || (g_cube_n == 1 && g_cube_skip >= 3), face);
+    if (g_cube_fixed || !seen || t < settle){ good = bad = raised = 0; return; }
+    const int was = g_cube_n, was_skip = g_cube_skip, most = g_draw_short ? 1 : 6;
     good = w > face * 1.5 + 0.3 ? good + 1 : 0;
-    bad = w < 0.2 && a > period * 1.1 ? bad + 1 : 0;
+    bad = w < 0.2 && a > period * 1.05 ? bad + 1 : 0;
     if (raised){
         raised = 0;
         if (a > before * 1.10){ g_cube_n--; block = t + 30000.0; good = 0; }
     }
-    else if (bad >= 2 && g_cube_n > 1){ g_cube_n--; block = t + 15000.0; bad = good = 0; }
-    else if (good >= 4 && g_cube_n < 6 && t >= block){ g_cube_n++; raised = 1; good = 0; before = a; }
-    /* at least ~15 whole cubes a second (90 faces), at most 3 faces for it: a slow frame rate does not freeze the reflection */
+    else if (bad >= 2 && (g_cube_n > 1 || (g_cube_skip < 4 && a > 1000.0 / 58.0))){      /* frames are skipped under 58 fps only */
+        if (g_cube_n > 1) g_cube_n--; else g_cube_skip++;
+        block = t + 15000.0 * (double)(1 << (drops < 3 ? drops : 3)); drops++; bad = good = 0;
+    }
+    else if (good >= 4 && g_cube_skip > 1 && t >= block){ g_cube_skip--; good = 0; }
+    else if (good >= 4 && g_cube_n < most && t >= block){ g_cube_n++; raised = 1; good = 0; before = a; }
+    /* at least ~15 whole cubes a second (90 faces), at most 3 faces for it, when the spare time holds them: a slow GPU's frame rate does not
+     * freeze the reflection, and a slow game thread is not given more to do */
     int lo = (int)(a * 0.09 + 0.95); lo = lo < 1 ? 1 : lo > 3 ? 3 : lo;
-    if (g_cube_n < lo) g_cube_n = lo;
-    if (lg && g_cube_n != was) fprintf(stderr, "[cube] -> %d faces a frame (%.1f fps, wait %.2f ms, a face %.2f ms)\n", g_cube_n, 1000.0 / a, w, face);
+    if (lo > most) lo = most;
+    if (g_cube_skip == 1 && g_cube_n < lo && w > face * (lo - g_cube_n) + 0.3) g_cube_n = lo;
+    if (g_cube_n > most) g_cube_n = most;
+    if (lg && (g_cube_n != was || g_cube_skip != was_skip))
+        fprintf(stderr, "[cube] -> %d faces every %d frames (%.1f fps, wait %.2f ms, a face %.2f ms)\n", g_cube_n, g_cube_skip, 1000.0 / a, w, face);
 }
 void r_pageflip(void){
     glass_flush();

@@ -751,11 +751,15 @@ static void hud_virtualize(int w, int h, int *vw, int *vh){
 }
 #define DRAW_LIMIT1 0x006C1F08u
 #define DRAW_LIMIT2 0x006C1F0Cu
-/* DRAW_X=<scale>: 2 as on the PC; 1 = the game's own distance (web/src/quality.ts, phones: half a race frame's work goes on the far half) */
+/* DRAW_X=<scale>: 2 as on the PC; 1 = the game's own distance (web/src/quality.ts, phones: half a race frame's work goes on the far half).
+ * Without it the browser drops to 1 by itself when the game thread cannot hold 58 fps (runtime/web/r_web.c draw_adapt, PERF-MAC1),
+ * taken at a race's first frame (g_draw_race); DRAW_AUTO=0 keeps 2. */
+static int g_draw_auto = -1, g_draw_race;
 static float draw_x(void){
     static float x = -1.0f;
-    if (x < 0.0f){ const char *e = getenv("DRAW_X"); x = e && *e ? (float)atof(e) : 2.0f; if (x < 0.25f || x > 4.0f) x = 2.0f; }
-    return x;
+    if (x < 0.0f){ const char *e = getenv("DRAW_X"); x = e && *e ? (float)atof(e) : 2.0f; if (x < 0.25f || x > 4.0f) x = 2.0f;
+                   const char *a = getenv("DRAW_AUTO"); g_draw_auto = !(e && *e) && !(a && *a == '0'); }
+    return g_draw_auto > 0 && g_draw_race ? 1.0f : x;
 }
 /* TRK2 item 8 (user 2026-11-29): the converted NFS4 tracks take the game's own distance (on Snowy Ridge and others the far track
  * pieces float in the air), Hometown keeps the long one. Set at every 0044F1A0 call from the name Init_BWorld copied. */
@@ -772,9 +776,16 @@ static void draw_limits(float drawn){
     memcpy(g_mem + DRAW_LIMIT1, &s1, 4); memcpy(g_mem + DRAW_LIMIT2, &s2, 4);
 }
 /* 0044F1A0, cdecl(distance): the race's draw distance, stored at 006197CC with the view distance option on top */
-void sub_0044f1a0(CPU *restrict c){
+void sub_0044f1a0(CPU *restrict c){      /* every race frame (00468A63) */
     char name[32];
     snprintf(name, sizeof name, "%s", (const char *)(g_mem + 0x00628940u));
+#ifdef __wasm__
+    { int r_draw_short(void);      /* a race (or its restart, or a replay) begins: the race clock 00606AC4 starts again */
+      static uint32_t last_tick = 0xFFFFFFFFu;
+      const uint32_t tick = MR32(0x00606AC4u);
+      if (tick < last_tick || last_tick == 0xFFFFFFFFu) g_draw_race = r_draw_short();
+      last_tick = tick; }
+#endif
     g_draw_stock = 0;
     if (strcasecmp(name, "hometown"))
         for (size_t i = 0; i < sizeof k_hs_tracks / sizeof *k_hs_tracks; i++) if (!strcasecmp(name, k_hs_tracks[i])) g_draw_stock = 1;
