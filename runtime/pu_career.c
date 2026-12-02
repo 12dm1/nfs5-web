@@ -6,7 +6,12 @@
  *    dealer only for a car whose model is there (006919F0, which this pass has just filled for the same record).
  *  - The tournament table is nfs5.trn for a new profile (00502FF0) and the profile's own copy for a saved one (005029F0);
  *    both get the edits, so a profile from before can enter its 959 too.  Every edit checks what it replaces.
- * The PC version's garage of five tuned cars is not here.  CAREER_CARS=0 turns all of it off. */
+ * The PC version's garage of five tuned cars is not here.  CAREER_CARS=0 turns all of it off.
+ *
+ * Browser only (user 2026-12-02): the single player car list (game types 0-2) opens with the career shop.  Stock, it holds
+ * the records with +204h = 0 or 2 and the profile's garage; every other car needed the "all cars" cheat.  Now a car is also
+ * there once the profile's career year has reached its first year of sale (+1F8h), and stays after the last one (+202h).
+ * CAREER_UNLOCK=0 off. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +20,7 @@
 
 #define ALL_CARS   0x006919E8u     /* -> vector of every nfs5.car record */
 #define INSTALLED  0x006919F0u     /* -> vector of those whose model file is there */
+#define CAREER_YEAR 0x005DB764u
 #define TRN_TABLE  0x00691E58u
 #define TRN_COUNT  0x00691E64u
 #define TRN_SIZE   0xD40u
@@ -65,6 +71,14 @@ void pu_career_sale(CPU *c, uint32_t ip){
     if (!career_on() || (c->ecx & 0xFFFFu) != 2u) return;
     if (ip == 0x4F426Bu && !list_find(INSTALLED, MR16(c->eax))) return;
     c->ecx = (c->ecx & 0xFFFF0000u) | 1u;
+}
+
+/* 004F416D, outside career: test cx, cx ; je into the list (cx = the record's +204h, eax = the record, edi = the game type) */
+void pu_career_unlock(CPU *c){
+    static int on = -1;
+    if (on < 0){ const char *e = getenv("CAREER_UNLOCK"); on = !(e && *e == '0'); }
+    if (!on || c->edi > 2u || (c->ecx & 0xFFFFu) != 1u || MR16(c->eax + 0x1F4) != 0) return;
+    if ((int16_t)MR16(c->eax + 0x1F8) <= (int)MR32(CAREER_YEAR)) c->ecx &= 0xFFFF0000u;
 }
 
 static uint32_t tournament(int id){
