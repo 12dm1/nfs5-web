@@ -68,7 +68,9 @@ void sub_004e06d0(CPU *restrict c){
     }
     const uint32_t id = MR32(c->esp + 4);
     { uint32_t pur_string(CPU *c, uint32_t id);      /* PUR-W: "hot pursuit..." (runtime/pu_pur.c) */
-      const uint32_t t = pur_string(c, id);
+      uint32_t pu_demo_string(uint32_t id);            /* DEMO1 (runtime/pu_demo.c) */
+      uint32_t t = pur_string(c, id);
+      if (!t) t = pu_demo_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + 4){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
     /* ON1: MULTIPLAYER is the Online button now (nettest.c online_auto); its title on the lobby and the help line */
@@ -535,8 +537,9 @@ void pu_race_camera_end(CPU *c){
     }
     g_cam_prev = -1;
 }
-/* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 7 */
-static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <= 2 ? camera : -1; }
+/* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 3
+ * (car's cycle 0,1,2,3) or 7 */
+static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <= 3 ? camera : -1; }
 /* the frontend's tick (004D2B80, a thiscall entry: eax and edx are free) */
 void pu_race_camera_fe(CPU *c){
     if (g_cam_pick < 0 || g_race_depth > 0) return;

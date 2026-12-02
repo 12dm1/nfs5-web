@@ -149,10 +149,16 @@ struct CopState {
     float backGap = 1e9f;   //   its route distance
     float backSpeed = 0.0f; //   its speed (m/s)
     int backTick = -1000;
+    float turnX = 0.0f;     // roadblock encounter: the forward it turns to
+    float turnZ = 0.0f;
+    int turnTick = -1000;   //   ... as of this tick
+    int turnLast = 0;       // the last race tick
 };
 unsigned g_pits = 0;
 unsigned g_shoves = 0;
 CopState g_cops[16];
+bool g_fullRate[16];
+int g_fullOld[16];
 
 // Director (PUR13): per cop, how it was spawned and whether it waits in ambush.
 struct DirCop {
@@ -1030,24 +1036,28 @@ float RouteBehind(const Slices& sl, int copSlice, int rd, int tSlice, float maxM
     return -1.0f;
 }
 
-// Turn the cop on the spot towards the forward (fx, fz) by at most maxRad: the game's placement
-// with its own position, so a roadblock car swings across the road instead of appearing there.
-void TurnTowards(int C, int slice, int rd, float fx, float fz, float maxRad) {
-    const float* m = (const float*)(uintptr_t)(C + 0x364);       // rows right / up / forward
-    const float a0 = std::atan2(m[8], m[6]);
-    float d = std::atan2(fz, fx) - a0;
+// Turn the standing cop on the spot towards the forward (fx, fz) by at most maxRad, about its own up, so that it keeps the
+// road's slope. Not the game's placement (as before): that puts the car level and resets the suspension, so the wheels jumped
+// 0.7 m and the body shook for as long as it stood across the road. False once it faces that way (within about 2 degrees).
+bool TurnTowards(int C, float fx, float fz, float maxRad) {
+    float* m = (float*)(uintptr_t)(C + 0x364);                   // rows right / up / forward
+    float d = std::atan2(fz, fx) - std::atan2(m[8], m[6]);
     while (d > 3.14159265f) d -= 6.2831853f;
     while (d < -3.14159265f) d += 6.2831853f;
-    const float a = a0 + Clamp(d, -maxRad, maxRad);
-    const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
-                      m[2] * (m[3] * m[7] - m[4] * m[6]);
-    const float F[3] = { std::cos(a), 0.0f, std::sin(a) }, U[3] = { 0.0f, 1.0f, 0.0f };
-    float R[3] = { U[1] * F[2] - U[2] * F[1], U[2] * F[0] - U[0] * F[2], U[0] * F[1] - U[1] * F[0] };
-    if (det < 0) { R[0] = -R[0]; R[1] = -R[1]; R[2] = -R[2]; }
-    const float mat[9] = { R[0], R[1], R[2], U[0], U[1], U[2], F[0], F[1], F[2] };
-    float pos[3];
-    memcpy(pos, (const float*)(uintptr_t)(C + 0x330), sizeof pos);
-    GCallPlace(C, (int16_t)slice, rd, pos, mat);
+    if (std::fabs(d) < 0.035f) return false;
+    const float a = -Clamp(d, -maxRad, maxRad);                  // atan2(z, x) grows against the turn about +y
+    const float c = std::cos(a), sn = std::sin(a);
+    const float u[3] = { m[3], m[4], m[5] };
+    for (int row = 0; row < 9; row += 6) {                       // right and forward about up (Rodrigues)
+        float* r = m + row;
+        const float k = (u[0] * r[0] + u[1] * r[1] + u[2] * r[2]) * (1.0f - c);
+        const float x[3] = { u[1] * r[2] - u[2] * r[1], u[2] * r[0] - u[0] * r[2], u[0] * r[1] - u[1] * r[0] };
+        float o[3];
+        for (int i = 0; i < 3; ++i) o[i] = r[i] * c + x[i] * sn + u[i] * k;
+        memcpy(r, o, sizeof o);
+    }
+    memcpy((void*)(uintptr_t)(C + 0x490), m, 9 * sizeof(float)); // the second copy the placement writes too
+    return true;
 }
 
 // Drive along the slices in direction dir at v (corner cap), at lateral lat (+ED0).
@@ -1166,7 +1176,8 @@ bool Encounter(const Slices& sl, CopState& cs, int C, int idx, int T, int tick, 
             const float* m = (const float*)(uintptr_t)(C + 0x364);
             const float ax = (m[6] * fz - m[8] * fx) >= 0.0f ? fz : -fz;   // across, the nearer way round
             const float az = (m[6] * fz - m[8] * fx) >= 0.0f ? -fx : fx;
-            TurnTowards(C, s, rd, ax, az, 0.12f);
+            cs.turnX = ax; cs.turnZ = az;                          // the race tick turns it (smoothly)
+            cs.turnTick = tick;
         }
         return true;
     }
@@ -2118,7 +2129,7 @@ void PursuitRaceTick() {
         g_dirAheadSlice = -1;
         g_dirUsedN = 0;
         g_rbAnnounced = -100000;
-        for (int k = 0; k < 16; ++k) g_crashCar[k] = 0;
+        for (int k = 0; k < 16; ++k) { g_crashCar[k] = 0; g_fullRate[k] = false; }
         FlowReset(0);
         if (g_cfg.log) Log("PUR13 director: new race at tick %d", tick);
     }
@@ -2201,6 +2212,23 @@ void PursuitRaceTick() {
         else g_silent[idx] = 0;
         const bool holding = (g_dir[idx].car == C && g_dir[idx].ambush) || g_cops[idx].roadblock;
         CopStuckCheck(C, idx, tick, holding);
+        CopState& tc = g_cops[idx];
+        // A cop standing in wait keeps the full simulation rate (+10B8: the game's "not by distance" flag). Farther than 128 m
+        // from the player the ground step 0049BD40 runs every 8 ticks and gives 8 ticks of gravity at once: on a slope the body
+        // sank 0.35 m and was thrown back, over and over.
+        const bool still = (g_dir[idx].car == C && g_dir[idx].ambush && g_dir[idx].placed) || tc.roadblock ||
+                           (tc.car == C && tc.enc == 1 && tc.encPhase == 1);
+        if (still != g_fullRate[idx]) {
+            g_fullRate[idx] = still;
+            if (still) g_fullOld[idx] = Rd<int>(C, 0x10B8);
+            Wr<int>(C, 0x10B8, still ? 1 : g_fullOld[idx]);
+        }
+        // a roadblock car swings across the road: the chase update (16 Hz) sets where to, about 1 rad/s
+        if (tc.car == C && tc.enc == 1 && tick - tc.turnTick <= 16) {
+            const int dt = tick - tc.turnLast;
+            if (dt > 0) TurnTowards(C, tc.turnX, tc.turnZ, 0.015f * (float)(dt > 4 ? 4 : dt));
+        }
+        tc.turnLast = tick;
         // The stock chase update runs the lane planner before Govern writes the target (and resets
         // +1078 to 1.0 with gain 1 on the way, 0040CD70): the puppet would aim at the old one. This
         // tick runs after the AI scheduler and before the car tasks, so the target is set here.

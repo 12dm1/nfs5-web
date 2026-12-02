@@ -838,7 +838,12 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
     else if (!strcmp(n,"DeleteFileA")){
         char real[1024]; resolve_w(GS(A(c,0)), real, sizeof real);
         if (!write_allowed("DeleteFileA", GS(A(c,0)), real)){ r = 0; set_err(c, 5u); }   /* ERROR_ACCESS_DENIED */
-        else { r = (unlink(real)==0); if (!r) set_err(c, errno_to_win(errno));
+        else { r = (unlink(real)==0);
+               /* XXhud1XX.hud opens as the game's default when it is not there (CreateFileA above), so the profile creation
+                * (004DE5B0) finds it, deletes it and takes a failed delete for an error: the first player of an empty save folder */
+               if (!r && errno == ENOENT){ const char *bn = strrchr(real, '/'); bn = bn ? bn+1 : real;
+                   r = !strcasecmp(bn, "XXhud1XX.hud") || !strcasecmp(bn, "XXhud2XX.hud"); errno = ENOENT; }
+               if (!r) set_err(c, errno_to_win(errno));
                else if (is_profile(real)) garage_profile_deleted(real); }
     }
     else if (!strcmp(n,"GetFullPathNameA")){

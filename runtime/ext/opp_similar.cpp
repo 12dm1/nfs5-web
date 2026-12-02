@@ -397,6 +397,20 @@ extern "C" int opp_similar_run(const OppGame *g, int mode) {
     return 1;
 }
 
+// DEMO1: the part ids of a car's full tuning (runtime/pu_demo.c); 0 = none
+extern "C" int opp_similar_full_build(const uint8_t *part_table, int part_count, const char *sim_dir, const uint8_t *rec, int16_t *ids, int cap) {
+    OppGame g;
+    memset(&g, 0, sizeof g);
+    g.part_table = part_table; g.part_count = part_count; g.sim_dir = sim_dir;
+    g_simDir = sim_dir ? sim_dir : "";
+    RefreshParts(&g);
+    if (g_partById.empty()) return 0;
+    const std::vector<int16_t> &b = PerfFor(rec).build;
+    int n = 0;
+    for (; n < (int)b.size() && n < cap; ++n) ids[n] = b[n];
+    return n;
+}
+
 // PUR-W (PUR14 police cars by the field's strength): the index of a race car setup block (CARS_INFO + 0x580 n: .sim at
 // +268h, .ais at +2A8h, part ids at +28h as 0049C4C0 applies them). 0 = no data. As the PC's OppSim_SetupIndex.
 extern "C" float opp_similar_setup_index(const uint8_t *part_table, int part_count, const char *sim_dir,

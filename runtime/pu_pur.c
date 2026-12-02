@@ -318,7 +318,8 @@ void pur_net_fed(CPU *c, uint32_t car){ NET_CALL(pur_net_fed_car(car)); }       
 /* 0055D4D0 before the send: byte [2] of the own BE car state = a player cop's siren (the others' light bar) */
 void pur_net_flags(CPU *c, uint32_t buf){ int f = -1; NET_CALL(f = pur_net_own_flags()); if (f >= 0) MR8(buf + 2u) = (uint8_t)f; }
 /* N1 cop cars (runtime/ext/pur_cop_cars.cpp): 004F3E40 rebuilds the car lists, then the police cars join the catalogue */
-void sub_004f3e40(CPU *restrict c){ sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); }
+void pu_career_records(void);      /* runtime/pu_career.c */
+void sub_004f3e40(CPU *restrict c){ pu_career_records(); sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); }
 /* 004F4450(id): is this car installed? A police car is (stock searches 006919F0, which holds none) */
 void sub_004f4450(CPU *restrict c){
     const int id = (int)ARG(0);
