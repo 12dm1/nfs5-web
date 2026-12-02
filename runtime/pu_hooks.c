@@ -60,6 +60,7 @@ void r_capture_sun(int on) __attribute__((weak));
 void pur_hook(CPU *c, uint32_t ip);
 void pu_career_sale(CPU *c, uint32_t ip);
 void pu_career_unlock(CPU *c);
+void pu_demo_tick(CPU *c);
 int pu_hook(CPU *c, uint32_t ip){
     switch (ip){
     case 0x48F61Eu: case 0x4ED1D9u: case 0x4ED279u: case 0x4AAF2Cu: case 0x4AB00Eu: case 0x4A8D68u:
@@ -102,7 +103,7 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x40C865u: hs_ai_guard(g_mem + c->esi, (float *)(g_mem + MR32(c->esp + 4)), (const float *)(g_mem + MR32(c->esp + 8))); return 1;
     case 0x40C8DAu: hs_ai_throttle(g_mem + c->esi); return 1;
     case 0x41041Eu: stuck_check(c); return 1;
-    case 0x4D2B80u: pu_race_camera_fe(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
+    case 0x4D2B80u: pu_demo_tick(c); pu_race_camera_fe(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
     case 0x4D3D00u: nettest_hook(c, ip); return 1;
     case 0x41562Eu: case 0x4B6CB9u: race_mode(c); return 1;
     }

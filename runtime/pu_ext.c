@@ -68,7 +68,9 @@ void sub_004e06d0(CPU *restrict c){
     }
     const uint32_t id = MR32(c->esp + 4);
     { uint32_t pur_string(CPU *c, uint32_t id);      /* PUR-W: "hot pursuit..." (runtime/pu_pur.c) */
-      const uint32_t t = pur_string(c, id);
+      uint32_t pu_demo_string(uint32_t id);            /* DEMO1 (runtime/pu_demo.c) */
+      uint32_t t = pur_string(c, id);
+      if (!t) t = pu_demo_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + 4){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
     /* ON1: MULTIPLAYER is the Online button now (nettest.c online_auto); its title on the lobby and the help line */

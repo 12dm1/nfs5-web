@@ -14,7 +14,7 @@ OUT="${NATIVE:-out/native}"; mkdir -p "$OUT/gen" "$OUT/rt"
 export CC OPT OUT GEN
 # lifted code: rebuilt only when the C is newer than its object
 ls $GEN/*.c | xargs -P "${JOBS:-16}" -I{} sh -c 'o="$OUT/gen/$(basename {} .c).o"; [ "$o" -nt "{}" ] || "$CC" $OPT -g1 -c -w -Iruntime -I$GEN "{}" -o "$o" || echo "FAILED: {}"'
-RT="win32 win32_ext fileio mem heap dispatch module genexec lifecycle debug watchdog sha256 res modheap pu_stubs pu_hooks nettest pu_com pu_imports thrash_hle pu_ext pu_interp pu_cube pu_paint pu_text pu_cars pu_net pu_pur pu_career"
+RT="win32 win32_ext fileio mem heap dispatch module genexec lifecycle debug watchdog sha256 res modheap pu_stubs pu_hooks nettest pu_com pu_imports thrash_hle pu_ext pu_interp pu_cube pu_paint pu_text pu_cars pu_net pu_pur pu_career pu_demo"
 pids=""
 for f in $RT; do
   "$CC" $OPT -g -c -w -include win/posix_compat.h -Iruntime -I$GEN "runtime/$f.c" -o "$OUT/rt/$f.o" & pids="$pids $!"
