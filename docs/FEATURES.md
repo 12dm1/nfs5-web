@@ -44,6 +44,9 @@ Status: **done** = in the build and checked by a script, **next** = the order be
 | Track and road materials (MAT, `materials.cpp`) | later | material packs |
 | MSAA (AA1) | done | 4x in `web/src/gpu/renderer.ts`, resolved before a present or a pixel read, `?msaa=1` turns it off; the PC A2C ended as the hard cutout the shader already has |
 | PBR road reflections (MAT14) | later | after materials |
+| HD road markings with soft edges (LANE1, browser only) | done (2 tracks) | redrawn lane textures (PC repo tools/track/lane_textures.py, marked in the low blue bits) of hometown and germany; alpha to coverage for them under MSAA (pipe bit 19, r_web.c / renderer.ts) |
+| Lamp glows on the converted tracks (GLOW1) | done | track data: flare.dat records + `ef` markers of the High Stakes lights |
+| Loading pictures of the converted tracks (ART1) | done | track data: FEData/TrackArt drawn like the stock ones |
 | Motion blur (MB1-2) | not needed | the user's decision |
 | Exact game timer (`enhanced` qpc_timer, SilentPatch) | done | overrides of the timer thread and the one-shot callback in `runtime/pu_ext.c`: 128 Hz by the clock, no lost ticks, a steady 64 simulation steps a second; the race loop waits for the tick instead of spinning; `PERFSTAT=1` logs the frame and loop timings |
 | Widescreen (P0-P7, `camera_hooks.cpp`) | done | Hor+ camera, tree footprint and sky extent hooks in `runtime/pu_ext.c` (`pu_cam_*`); the race mode is 960 lines as wide as the window (`NFS5_RACE_W` from `web/src/main.ts`, 4:3 to 32:9, `?ws=0` keeps 4:3); the menus stay 4:3, the canvas element takes the mode's shape |
@@ -52,9 +55,11 @@ Status: **done** = in the build and checked by a script, **next** = the order be
 
 | Feature | Verdict | How |
 |---|---|---|
-| Career additions, club events (NP1 `new_profile.cpp`) | check | runtime/pu_career.c: 959, 928 GTS, GT2, GT3 Cup sold in career (1988 / 1993 / 1996-97 / 1999-2000; hooks 004F426B dealer, 004F811E used market), allowed in eight club events with twelve bots (00502FF0 new profile, 005029F0 a saved one: old profiles get it too); `?env=CAREER_CARS=0` off |
-| Single player car list opens with the career shop | check | user 2026-12-02; runtime/pu_career.c, hook 004F416D: in game types 0-2 a car is in the list once the profile's career year reached its first year of sale (+1F8h), and stays; `?env=CAREER_UNLOCK=0` off |
-| Bonus garage of five tuned cars (NP1) | later | not ported |
+| Career additions, club events (NP1 `new_profile.cpp`) | done | runtime/pu_career.c: 959, 928 GTS, GT2, GT3 Cup sold in career (1988 / 1993 / 1996-97 / 1999-2000; hooks 004F426B dealer, 004F811E used market), allowed in eight club events with twelve bots (00502FF0 new profile, 005029F0 a saved one: old profiles get it too); `?env=CAREER_CARS=0` off |
+| Single player car list opens with the career shop | done | user 2026-12-02; runtime/pu_career.c, hook 004F416D: in game types 0-2 a car is in the list once the profile's career year reached its first year of sale (+1F8h), and stays; `?env=CAREER_UNLOCK=0` off |
+| Bonus garage of five tuned cars (NP1) | not needed | the demo mode has its own garage |
+| Demo mode of a new profile (DEMO1, browser only) | done | user 2026-12-02; runtime/pu_demo.c: after CREATEPLAYERDONE (005107A0) the screen change 004D23F0(-1) waits for the game's own yes/no window (00513920), polled on the frontend's tick (004D2B80). Yes: year 2000, every evolution trophy and Factory Driver mission done, cash 2,000,000, 22 cars through 00502270 with the OS1 full build (004ED880), trim package 1 in white; the tracks (004FBC10) and the car list follow the year. Not checked: the window by keyboard and gamepad, online with such a profile; `?env=DEMO_MODE=0` off |
+| First profile of an empty save folder | done | since 8eac350 it failed ("there was an error trying to create that player"): XXhud1XX.hud opens as the game's default, so 004DE5B0 deleted a file that is not there; DeleteFileA in runtime/fileio.c now answers yes for it |
 | Similar opponents in Quick Race (OS1 `opponent_similar.cpp`) | done | overrides of the accessor, `runtime/ext/opp_similar.cpp`, counts in patches/exe_v35.txt; the police part comes with the pursuit |
 | Eight racers (`race_cars8.cpp`) | done | CARS1 (16 cars); for the pursuit the minimap blip read and the 5-cop permit as on the PC (patches/exe_v35.txt, PUR-W) |
 | Hot pursuit (PUR1-14: `cop_ai`, `pursuit_rules`, `pursuit_radio`, `pursuit_fx`, `hot_pursuit_menu`) | check | PUR-W (user 2026-11-29, docs/tasks/PUR-W-web-pursuit.md): the PC sources in `runtime/ext/pur_*.cpp`, overrides and hooks in `runtime/pu_pur.c`; single player and online (MODE "Hot pursuit": the creator's cops synced to every client, NET2 port); police car by the field's strength (PUR14), police cars in the car list and the player as a cop (siren synced online); `?env=PURSUIT=0` off, `PUR_<key>=` the [pursuit] keys |

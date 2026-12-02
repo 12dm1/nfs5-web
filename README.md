@@ -40,9 +40,18 @@ on Web Audio.
 - **The 19 *Need for Speed: High Stakes* tracks**, converted to Porsche Unleashed, with their official names.
 - Walls and roadside-object collisions on them with the game's own impacts, animated objects and textures, the sky
   and horizon, and their ambient sounds.
+- **Street lamps and other lights glow** on the converted tracks; their loading screens are drawn like the game's own.
+- **Redrawn road markings** with smooth edges on Hometown and Landstrasse.
 - AI tuned for the converted tracks: speed limits per corner, ramps, recovery when a car is stuck.
 - **Quick Race with up to 15 opponents**: 16 cars on the grid instead of 8.
 - **"Similar cars" and "similar tuned" opponents** in Quick Race.
+
+### Career and cars
+- **Demo mode**: a new profile can open everything at once. Evolution and Factory Driver count as completed, all tracks
+  are open, and the garage holds 22 of the best cars, fully tuned where the game has parts for them, with 2,000,000 to spend.
+- **The 959, 928 GTS, 911 GT2 and 911 GT3 Cup in career**: sold in their real years, allowed in club events, and driven by
+  opponents there.
+- **The single player car list follows your career**: a car opens there once the career reaches its first year of sale.
 
 ### Online and saves
 - **Online instead of network play**: one click from the main menu to a lobby with chat, inside the game's own menus.
@@ -76,6 +85,8 @@ on Web Audio.
 - An exact game timer: a steady 64 simulation steps a second, no lost ticks.
 - Car-to-car hits no longer hook a car sideways.
 - The CPU speed check no longer misreads fast processors.
+- The race camera you pick is remembered, the far chase camera too.
+- Police cars in a roadblock stand still on slopes.
 - Crashes of the 16-car races fixed (roadside objects, the lap line).
 
 > Not affiliated with or endorsed by Electronic Arts. This repository contains none of the game's code or data:
