@@ -34,9 +34,9 @@
   /* screenshots: the README's (docs/screens), 960 px copies on the page, the full size on a click */
   #shots { width: 100%; max-width: 860px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #shots a { display: block; border-radius: 4px; overflow: hidden; background: #141416; outline-offset: 2px; }
-  #shots a:first-child { grid-column: 1 / -1; }
+  #shots a:first-child, #shots a.wide { grid-column: 1 / -1; }
   #shots img { display: block; width: 100%; height: 100%; aspect-ratio: 16 / 9; object-fit: cover; transition: transform .2s; }
-  #shots a:first-child img { aspect-ratio: auto; }
+  #shots a:first-child img, #shots a.wide img { aspect-ratio: auto; }
   #shots a:hover img, #shots a:focus-visible img { transform: scale(1.02); }
   #shots a:focus-visible { outline: 2px solid var(--yellow); }
   #new { width: 100%; max-width: 860px; text-align: left; }
@@ -111,6 +111,7 @@
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
   <section id="shots" aria-label="Screenshots">
     <a href="/screens/full/race-train.jpg" target="_blank" rel="noopener"><img src="/screens/race-train.jpg" width="960" height="506" alt="A race past a train on a High Stakes track"></a>
+    <a class="wide" href="/screens/full/hot-pursuit.jpg" target="_blank" rel="noopener"><img src="/screens/hot-pursuit.jpg" width="960" height="473" loading="lazy" alt="Hot Pursuit at night: a police Porsche blocks the road"></a>
     <a href="/screens/full/race-16-cars.jpg" target="_blank" rel="noopener"><img src="/screens/race-16-cars.jpg" width="960" height="509" loading="lazy" alt="A Quick Race start with 16 cars"></a>
     <a href="/screens/full/race-snow.jpg" target="_blank" rel="noopener"><img src="/screens/race-snow.jpg" width="960" height="511" loading="lazy" alt="Racing in the snow"></a>
     <a href="/screens/full/race-biplane.jpg" target="_blank" rel="noopener"><img src="/screens/race-biplane.jpg" width="960" height="513" loading="lazy" alt="A biplane over the track"></a>
@@ -119,12 +120,13 @@
   <section id="new" aria-labelledby="new-h">
     <h2 id="new-h">What's new</h2>
     <ul>
+      <li><b>Hot Pursuit</b><span>Police chases with roadblocks, radio and tickets, alone or online; you can drive the police car too</span></li>
       <li><b>High Stakes tracks</b><span>19 tracks from NFS: High Stakes with walls, AI and their own sounds</span></li>
-      <li><b>Online</b><span>Races with people, with bots and career tournaments; PC, Mac and phones in one race</span></li>
+      <li><b>Online</b><span>Races with people, with bots, Hot Pursuit and career tournaments; PC, Mac and phones in one race</span></li>
       <li><b>Up to 15 opponents</b><span>Quick Race with a full grid, and opponents in cars like yours</span></li>
       <li><b>Any screen</b><span>Widescreen at any resolution, resize the window mid-race, sharp HUD and text</span></li>
       <li><b>Smooth</b><span>Frame rate up to your display's, with the game's exact timing</span></li>
-      <li><b>Graphics</b><span>Metallic paint with clear coat, live reflections on the cars in races and in the showroom, MSAA, double draw distance, top texture detail</span></li>
+      <li><b>Graphics</b><span>Metallic paint with clear coat, live reflections on the cars in races and in the showroom, motion blur on spinning wheels, MSAA, double draw distance, top texture detail</span></li>
       <li><b>Controls</b><span>Gamepad with rumble, touch controls, phone keyboard, menus by keyboard and gamepad</span></li>
     </ul>
   </section>

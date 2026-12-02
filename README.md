@@ -12,6 +12,9 @@
 
 <table>
   <tr>
+    <td colspan="2"><img src="docs/screens/hot-pursuit.jpg" alt="Hot Pursuit at night: a police Porsche blocks the road" width="100%"></td>
+  </tr>
+  <tr>
     <td width="50%"><img src="docs/screens/race-16-cars.jpg" alt="16 cars in one race"></td>
     <td width="50%"><img src="docs/screens/race-snow.jpg" alt="Snow on a converted High Stakes track"></td>
   </tr>
@@ -32,6 +35,8 @@ on Web Audio.
 > was checked, is [docs/FEATURES.md](docs/FEATURES.md).
 
 ### Tracks and races
+- **Hot Pursuit**: police chases with roadblocks, sirens, police radio, tickets and arrests, in single player and online.
+  You can also drive a police car.
 - **The 19 *Need for Speed: High Stakes* tracks**, converted to Porsche Unleashed, with their official names.
 - Walls and roadside-object collisions on them with the game's own impacts, animated objects and textures, the sky
   and horizon, and their ambient sounds.
@@ -41,7 +46,7 @@ on Web Audio.
 
 ### Online and saves
 - **Online instead of network play**: one click from the main menu to a lobby with chat, inside the game's own menus.
-- Race modes: races between players, races with bots filling the grid, and **career tournaments** whose points,
+- Race modes: races between players, races with bots filling the grid, **Hot Pursuit**, and **career tournaments** whose points,
   prizes and progress count in your own career.
 - **Accounts with cloud saves**: your career follows you to any device; the newer save wins, the older one is kept as
   a backup and can be downloaded.
@@ -54,6 +59,7 @@ on Web Audio.
   a second.
 - **Car paint on every car**: a metallic base with flakes, a clear coat with an orange-peel ripple, sun glints, and a
   paint mask so seams, grilles, badges and plates stay matte.
+- **Spinning-wheel blur**: a shader blurs each rim by how fast that wheel turns; a locked wheel stays sharp.
 - **Live reflections**: a cube map of the scene around the car, and a separate one in the showroom.
 - The garage-quality car models in races, **twice the draw distance**, distant wheels.
 - Sharp menu and HUD text, the HUD scaled to the screen, the highest texture detail, **MSAA x4**.
