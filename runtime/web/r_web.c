@@ -102,7 +102,7 @@ static int g_filter = 1, g_clamp_s = 1, g_clamp_t = 1; static float g_lodbias;
 static int g_clip[4], g_clipvalid;
 /* textures */
 #define MAX_TEX 8192
-typedef struct { int used, w, h, fmt, levels, cutout, keyed, seg, paint; } Tex;     /* paint: 1 a car's paint page, 2 its glass page (pu_paint.c) */
+typedef struct { int used, w, h, fmt, levels, cutout, keyed, seg, paint, lane; } Tex;     /* paint: 1 a car's paint page, 2 its glass page (pu_paint.c) */
 static Tex g_tex[MAX_TEX];
 static int g_bound;             /* slot + 1, 0 none */
 #define LFB_SLOT (MAX_TEX - 1)
@@ -231,6 +231,7 @@ static void emit_state(const DrawState *d){
     uint32_t pipe = (uint32_t)d->blend | (uint32_t)d->zcmp << 3 | (uint32_t)d->zwrite << 6 | (uint32_t)d->cull << 7 |
                     (uint32_t)d->topo << 9 | (uint32_t)d->colorwrite << 11;
     pipe |= (uint32_t)(d->paint == 1) << 15 | (uint32_t)(d->paint == 2) << 16 | (uint32_t)(d->paint == 3) << 17 | (uint32_t)(d->paint == 4) << 18;
+    pipe |= (uint32_t)(d->hard == 2) << 19;
     if (g_cap) pipe |= 1u << 12 | (uint32_t)(g_cap_clear && d->blend == 0) << 13 | (uint32_t)(g_cap_sun && d->blend == 1) << 14;
     uint32_t sam = (uint32_t)d->filter | (uint32_t)d->cs << 1 | (uint32_t)d->ct << 3 | (uint32_t)d->mips << 5;
     if (g_race && !g_cap) head_boxes();
@@ -239,7 +240,7 @@ static void emit_state(const DrawState *d){
     u[0] = (float)g_lw; u[1] = (float)g_lh; u[2] = d->alpharef; u[3] = d->depthbias;
     u[4] = (float)((g_fogcolor >> 16) & 255) / 255.0f; u[5] = (float)((g_fogcolor >> 8) & 255) / 255.0f;
     u[6] = (float)(g_fogcolor & 255) / 255.0f; u[7] = d->fogon;
-    u[8] = g_fogdensity; u[9] = g_fogscale; u[10] = d->hard ? 1.0f : 0.0f; u[11] = d->bias;
+    u[8] = g_fogdensity; u[9] = g_fogscale; u[10] = (float)d->hard; u[11] = d->bias;
     u[12] = u[13] = u[14] = u[15] = 0.0f;
     /* PC [reflection] emissive: in the HDR cube the additive lights go above 1, and in the dark so do unlit lamp panels */
     if (g_cap){
@@ -452,6 +453,7 @@ static void game_state(DrawState *d, int topo){
     d->alpharef = g_alpharef; d->fogon = g_fogon ? 1.0f : 0.0f; d->depthbias = g_depthbias;
     if (d->filter == 0 && !g_race) d->filter = 1;            /* point_filter=2: honoured only in the race (G7) */
     d->hard = hard_wanted();
+    if (d->hard && !g_cap && g_bound && g_tex[g_bound - 1].lane) d->hard = 2;     /* LANE1 */
     d->bias = d->mips ? g_lodbias : 0.0f;
     if (!(d->bias > -16.0f && d->bias < 16.0f)) d->bias = 0.0f;
     d->paint = 0; d->paint_tex = 0;
@@ -1181,19 +1183,31 @@ static void glass_log(int bound, const DV *o, int nv, int refl){
             refl == 2 ? "glass page" : refl ? "reflection" : "other", g_frames, MR32(0x00606AC4u), bound, bound ? g_tex[bound - 1].w : 0, bound ? g_tex[bound - 1].h : 0, bound ? g_tex[bound - 1].keyed : 0,
             (m >> 16) & 255, (m >> 8) & 255, m & 255, m >> 24, g_blend, g_zwrite, g_alpharef, hard_wanted(), g_fogon, g_cube_faces, nv, a, r, g, b, x0, x1, y0, y1);
 }
+/* LANE1: a redrawn road marking (_mod tools/track/lane_textures.py): the lowest blue bit of row 0's first 32 texels spells LANE.
+ * Under MSAA its alpha becomes sample coverage (the renderer's pipe bit 19): soft edges whatever order the road and the lanes are
+ * drawn in. Without MSAA it stays a hard cutout. LANESOFT=0 off. */
+static int lane_marked(const uint32_t *rgba, int w, int h){
+    static int on = -1; if (on < 0){ const char *e = getenv("LANESOFT"); on = !(e && *e == '0'); }
+    if (!on || w != 128 || h != 128) return 0;
+    uint32_t m = 0; for (int k = 0; k < 32; k++) m |= ((rgba[k] >> 16) & 1u) << k;
+    return m == 0x4C414E45u;
+}
 void r_tupdate(uint32_t t, uint32_t data, int palette){
     (void)palette;
     if (!t || t > LFB_SLOT || !data || !g_tex[t - 1].used) return;
     const int slot = (int)t - 1, w = g_tex[slot].w, h = g_tex[slot].h, n = w * h;
     uint32_t *rgba = malloc((size_t)n * 4);
     to_rgba(g_mem + data, rgba, w, h, g_tex[slot].fmt);
-    dilate(rgba, w, h);
+    const int lane = lane_marked(rgba, w, h);
+    if (!lane) dilate(rgba, w, h);
     int cutout, clear, mid, solid;
     classify(rgba, n, &cutout, &clear, &mid, &solid);
+    g_tex[slot].lane = lane;
+    if (lane) fprintf(stderr, "[lane] soft marking, slot %d\n", slot + 1);
     /* HZ6 keyed: car pages' rule needs the texture's name, which the mod's material system knows: not here yet */
     const int keyed = cutout || (solid && clear * 100 >= n && mid * 100 <= n);
     g_tex[slot].cutout = cutout; g_tex[slot].keyed = keyed;
-    if (keyed) clear_border(rgba, w, h);
+    if (keyed && !lane) clear_border(rgba, w, h);
     { uint64_t sr = 0, sg = 0, sb = 0, sa = 0;
       for (int i = 0; i < n; i++){ const uint32_t px = rgba[i]; sr += px & 255; sg += (px >> 8) & 255; sb += (px >> 16) & 255; sa += px >> 24; }
       { uint32_t nb = 0;

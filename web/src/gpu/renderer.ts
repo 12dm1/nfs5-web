@@ -56,6 +56,7 @@ fn fog(rgb: vec3f, q: f32) -> vec3f {
   let f = clamp((1.0 - exp(-u.fogDensity * w)) * u.fogScale, 0.0, 1.0);
   return mix(rgb, u.fogColor.rgb, f);
 }
+const LANE_A2C = false;
 fn shade(i: VO) -> vec4f {
   var uv = i.uvq.xy / i.uvq.z;
   let dim = vec2f(textureDimensions(tx, 0));
@@ -71,6 +72,8 @@ fn shade(i: VO) -> vec4f {
   let t = textureSampleBias(tx, sm, uv, u.lodBias);
   var r = t * i.color;
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { r = vec4f(r.rgb + t.rgb * headlight(i), r.a); }
+  // LANE1: a road marking keeps its alpha, the pipeline turns it into sample coverage
+  if (LANE_A2C && u.hard > 1.5) { return vec4f(fog(r.rgb, i.uvq.z), r.a); }
   if (u.alphaRef > 0.0 && r.a < u.alphaRef) { discard; }
   if (u.hard > 0.5) { r.a = 1.0; }
   return vec4f(fog(r.rgb, i.uvq.z), r.a);
@@ -509,6 +512,8 @@ fn blur(uv: vec2f, dir: vec2f, step: f32) -> vec4f {
 
 // GLASS1: the glass pass is premultiplied (its colour is the reflection, its alpha the share of what is under it that goes)
 const GLASS_BLEND: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
+// LANE1: the alpha went into the coverage; the target's own alpha stays
+const A2C_BLEND: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'zero' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
 const BLEND: (GPUBlendState | undefined)[] = [
   { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
   { color: { srcFactor: 'src-alpha', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } },
@@ -623,6 +628,7 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   const spinQ = Number(new URLSearchParams(location.search).get('wheelspin') ?? NaN);
   if (spinQ >= 0 && spinQ <= 3) code = code.replace('let ang = min(select(0.0, i.rect.x, i.rect.w == 8.0) * tn.w0.x, 2.6);', `let ang = ${spinQ.toFixed(3)};`);
   if (peelQ >= 0 && peelQ <= 2) code = code.replace('const P_PEEL = 0.5;', `const P_PEEL = ${peelQ.toFixed(3)};`);
+  if (SAMPLES > 1) code = code.replace('const LANE_A2C = false;', 'const LANE_A2C = true;');
   if (BLOOM) {
     for (const n of ['fs', 'fs_car', 'fs_glass', 'fs_mask', 'fs_wheel']) code = code.replace(`@fragment fn ${n}(i: VO) -> @location(0) vec4f {`, `fn ${n}_b(i: VO) -> vec4f {`);
     code += `
@@ -688,7 +694,8 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     let p = pipes.get(key);
     if (p) return p;
     const cap = (key >> 12) & 1;
-    const blend = cap ? capBlend(key) : key & (1 << 17) ? GLASS_BLEND : BLEND[key & 7], zcmp = (key >> 3) & 7, zwrite = (key >> 6) & 1, cull = (key >> 7) & 3, topo = (key >> 9) & 3, cw = (key >> 11) & 1;
+    const a2c = !cap && SAMPLES > 1 && !!(key & (1 << 19));
+    const blend = cap ? capBlend(key) : a2c ? A2C_BLEND : key & (1 << 17) ? GLASS_BLEND : BLEND[key & 7], zcmp = (key >> 3) & 7, zwrite = (key >> 6) & 1, cull = (key >> 7) & 3, topo = (key >> 9) & 3, cw = (key >> 11) & 1;
     p = device.createRenderPipeline({
       layout: pipeLayout,
       vertex: { module, entryPoint: 'vs', buffers: [{ arrayStride: VSIZE, attributes: [
@@ -696,10 +703,10 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         { shaderLocation: 2, offset: 24, format: 'unorm8x4' }, { shaderLocation: 3, offset: 28, format: 'unorm8x4' },
         { shaderLocation: 4, offset: 32, format: 'float32x4' }] }] },
       fragment: { module, entryPoint: cap ? 'fs_cap' : key & (1 << 18) ? 'fs_wheel' : key & (1 << 15) ? 'fs_car' : key & (1 << 16) ? 'fs_mask' : key & (1 << 17) ? 'fs_glass' : 'fs', targets: [{ format: cap ? CUBE_FORMAT : 'rgba8unorm', blend, writeMask: cw ? GPUColorWrite.ALL : 0 },
-        ...(BLOOM && !cap ? [{ format: 'rgba8unorm' as GPUTextureFormat, blend: glowBlend(key), writeMask: cw ? GPUColorWrite.ALL : 0 }] : [])] },
+        ...(BLOOM && !cap ? [{ format: 'rgba8unorm' as GPUTextureFormat, blend: a2c ? GLOW_CLEAR : glowBlend(key), writeMask: cw ? GPUColorWrite.ALL : 0 }] : [])] },
       primitive: { topology: TOPO[topo], cullMode: topo === 0 ? CULL[cull] : 'none', frontFace: 'cw' },
       depthStencil: { format: 'depth24plus', depthWriteEnabled: !!zwrite, depthCompare: DEPTH[zcmp] },
-      multisample: { count: cap ? 1 : SAMPLES },
+      multisample: { count: cap ? 1 : SAMPLES, alphaToCoverageEnabled: a2c },
     });
     pipes.set(key, p);
     return p;
