@@ -174,3 +174,6 @@
 005B7C68  F5FFFFFF    00000000          #   004EF960) took -1/-6/-11/-16/-26 % of the base price more; a repair gave both
 005B7C74  F0FFFFFF    00000000          #   back and cost one, ~18-20 % profit per wrecked used car.  Percents -> 0
 005B7C80  E6FFFFFF    00000000          #   (the only reader is 004F8E50; runtime/pu_career.c caps the offers)
+004A5420  00008001    00000004          # MEM64 (user 2026-12-03, crash): the game's main pool (pool 0, 0059E9D0 from 004A5410) was 24 MB; 16 heavy cars
+                                        #   (GT1 + "similar cars", Lost Canyons) ran it out while their texture pages were made, WINDOW_create
+                                        #   (00535700) gave a NULL page and the tint blit 00444130 wrote through it (TRAP). 64 MB
