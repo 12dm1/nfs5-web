@@ -22,7 +22,7 @@ static int g_file = -1;
 static uint32_t g_serial;
 
 /* ---- the paint map ---- */
-#define PAGES 48                    /* two builds a car, 16 cars (CARS2) + the showroom: a page evicted before its upload got another car's map (stripes) */
+#define PAGES (2 * CARS_MAX + 16)   /* two builds a car, 32 cars (TRAFFIC2) + the showroom: a page evicted before its upload got another car's map (stripes) */
 typedef struct {
     uint32_t bits;                  /* guest address of the page's texels */
     int stride, rows, fmt, file, consumed;
@@ -127,7 +127,7 @@ static void record(CPU *c, uint32_t page, uint32_t image, uint32_t tint, uint32_
  * window gets) differs and keeps the game's look, as does a texel a later blit of the build covers. r_web.c draws the page
  * as the game does, then the glass shader's reflection pass over it, and masks the game's sphere-map pass off the intact glass.
  * GLASS=0 turns it off. */
-#define GLASS_PAGES 24
+#define GLASS_PAGES (2 * CARS_MAX + 16)   /* glass + intglass a car, 32 cars (TRAFFIC2): with 24, 13+ cars evicted the first built (the player's) before its upload */
 typedef struct {
     uint32_t bits, serial;
     int stride, rows, fmt, blits, consumed;

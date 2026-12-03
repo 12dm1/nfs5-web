@@ -33,7 +33,7 @@
 #define SNAP_DISTANCE 25.0f
 #define HISTORY 6
 #define MAX_SPACING 4
-#define TRACKS 512                         /* hash table, at most 16 + 16 + 128 cars and 4 camera tracks */
+#define TRACKS 1024                        /* hash table, at most 32 + 32 cars + 256 objects and 4 camera tracks */
 
 typedef struct { float pos[3], rot[9]; } Xf;
 typedef struct { Xf state; int32_t step; } Sample;
@@ -259,7 +259,7 @@ void pu_interp_step(void){
     clock_update(step, now);
     capture_cars(CARS_L_CARS, 0x005E8B58u, CARS_MAX, step);    /* racers (CARS1: moved table) */
     capture_cars(CARS_L_COPS, 0x005E8ABCu, CARS_MAX, step);    /* police */
-    capture_cars(0x005E8C24u, 0x005E8B5Cu, 128, step);  /* traffic */
+    capture_cars(CARS_OBJ_PTR, 0x005E8B5Cu, (int)CARS_OBJECTS, step);  /* roadside objects (TRAFFIC2: moved table, 256) */
     for (uint32_t i = 0; i < 2; i++){
         const uint32_t b = CAMERA_BLOCKS + i * CAMERA_STRIDE;
         /* position and rotation are separate tracks: the chase cameras' rotation is rewritten by the race renderer each frame and

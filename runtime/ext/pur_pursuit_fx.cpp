@@ -2,6 +2,7 @@
 // through GCall/GOrig (runtime/ext/pur_compat.h), hooks entered from runtime/pu_pur.c (pur_fx_* at the end). Code byte
 // patches became patches/exe_v35.txt (siren slot, cop loop) and instruction hooks (siren slot, bank name, cop count).
 #include "pur_compat.h"
+#include "../pu_cars.h"
 #include "pursuit_fx.h"
 #include "pursuit_radio.h"
 #include "hot_pursuit_menu.h"
@@ -46,7 +47,7 @@ const uint32_t kUpdateFn     = 0x00439360;
 const uint32_t kGlowFn      = 0x0043CDD0;
 const uint32_t kGlowCallA   = 0x0043DA77;
 const uint32_t kGlowCallB   = 0x0043DD62;
-const uint32_t kCars        = 0x006C88C0;
+const uint32_t kCars        = CARS_L_CARS;
 const uint32_t kCarCount    = 0x005E8B58;
 // Quick Race pursuit: the two reads of cheat bit 5 ("fuzzyfuz")
 const uint32_t kCheatFn      = 0x004D8790;
@@ -86,7 +87,7 @@ const uint32_t kClassifyFn = 0x0040F160;
 const uint32_t kPlayerAudioFn = 0x004A7660;
 const uint32_t kPlayerAudioCall = 0x004A8225;
 const uint32_t kPlayerAudioCars = 0x00655F50;      // car of local player k at [+0x50*k]
-const uint32_t kFeCar0File = 0x006C3000 + 0x228;  // fe car[0].filename
+const uint32_t kFeCar0File = CARS_INFO + 0x228;  // fe car[0].filename
 // The lap / finish update of a normal race car, 00416310(car) (call 00416A14): the
 // player cop must not finish the race by driving its laps.
 const uint32_t kLapCall = 0x00416A14;
@@ -99,7 +100,7 @@ const uint32_t kHudFlushCall = 0x00425B1A;   // call 0041A330 right after the wr
 const uint32_t kHudFlush     = 0x0041A330;
 const uint32_t kQueueText    = 0x00419E10;
 const uint32_t kWrongWay     = 0x0060CA0C;   // -> HWrongWay; +10 text visual (+04/+08 x/y, +14 font, +24 colour)
-const uint32_t kPerps        = 0x006C8A40;
+const uint32_t kPerps        = CARS_L_RACER;
 const uint32_t kPerpCount    = 0x005E8AE8;
 const uint32_t kPlayerPerp   = 0x0065741C;   // the player's index in the pursuable list
 
@@ -158,12 +159,12 @@ void __fastcall H_UpdateLights(int self, int) {
 // +4E). The quad only faces forward, so a cop ahead of the player showed no
 // light bar. A second draw with axis1 negated faces backwards.
 using GlowFn = void(__cdecl*)(float* rec, int matrix, int a3, float intensity);
-unsigned g_glowCalls = 0, g_glowCop[16] = {}, g_glowOther[16] = {}, g_glowRear = 0;
+unsigned g_glowCalls = 0, g_glowCop[CARS_MAX] = {}, g_glowOther[CARS_MAX] = {}, g_glowRear = 0;
 bool g_glowLogged = false;
 
 int CarOfMatrix(int matrix) {
     const int n = *(const int*)(uintptr_t)kCarCount;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = *(const int*)(uintptr_t)(kCars + 4 * i);
         if (car && Rd<int>(car, 0x41C) == matrix) return car;
     }
@@ -180,9 +181,9 @@ void GlowRear(float* rec, int matrix, int a3, float intensity) {
         g_glowLogged = true;
         char buf[256];
         int n = snprintf(buf, sizeof buf, "PUR4 glows: %u calls; channel histogram cop:", g_glowCalls);
-        for (int i = 0; i < 16; ++i) if (g_glowCop[i]) n += snprintf(buf + n, sizeof buf - n, " %d=%u", i, g_glowCop[i]);
+        for (int i = 0; i < CARS_MAX; ++i) if (g_glowCop[i]) n += snprintf(buf + n, sizeof buf - n, " %d=%u", i, g_glowCop[i]);
         n += snprintf(buf + n, sizeof buf - n, " other:");
-        for (int i = 0; i < 16; ++i) if (g_glowOther[i]) n += snprintf(buf + n, sizeof buf - n, " %d=%u", i, g_glowOther[i]);
+        for (int i = 0; i < CARS_MAX; ++i) if (g_glowOther[i]) n += snprintf(buf + n, sizeof buf - n, " %d=%u", i, g_glowOther[i]);
         Log("%s; rear copies %u", buf, g_glowRear);
     }
     if (!cop || (ch != 12 && ch != 13)) return;
@@ -278,7 +279,7 @@ void __fastcall H_Records(int self, int) {
     __try {
         if (HpActive() && *(const int*)(uintptr_t)kRaceTypeG == 1) {
             const int pi = *(const int*)(uintptr_t)kPlayerPerp;
-            car = (pi >= 0 && pi < 16) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
+            car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
             if (car) {
                 cd8 = Rd<int>(car, 0xCD8); cfc = Rd<int>(car, 0xCFC);
                 Wr<int>(car, 0xCD8, 0); Wr<int>(car, 0xCFC, 0);
@@ -583,7 +584,7 @@ void QueueHud() {
         float nd = 1e9f;
         bool nearWanted = false;
         const float* hp = (const float*)(uintptr_t)(hc + 0x330);
-        for (int i = 0; i < np && i < 16; ++i) {
+        for (int i = 0; i < np && i < CARS_MAX; ++i) {
             const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
             if (!R || R == hc || Rd<int>(R, 0xB50) != 0) continue;
             PursuitState rs;
@@ -733,7 +734,7 @@ const char* RegionOf(const char* track) {
 bool g_sirenUs = false;        // this race alternates wail (slot 6) and yelp (slot 8)
 bool g_sirenImmOk = false;
 struct SirenChannel { int slot = 6; uint32_t until = 0; };
-SirenChannel g_sirenCh[16];
+SirenChannel g_sirenCh[CARS_MAX];
 uint32_t g_rng = 0x12345678;
 
 uint32_t Rand() { g_rng = g_rng * 1103515245u + 12345u; return (g_rng >> 16) & 0x7FFF; }
@@ -772,7 +773,7 @@ void SetSirenSlot(int slot) {
 }
 
 void __cdecl H_SirenStart(int ch, int super) {
-    if (g_sirenUs && ch >= 0 && ch < 16) {
+    if (g_sirenUs && ch >= 0 && ch < CARS_MAX) {
         SirenChannel& c = g_sirenCh[ch];
         const uint32_t tick = *(const uint32_t*)(uintptr_t)kSimTick;
         c.slot = Rand() % 100 <= 50 ? 6 : 8;                 // NFS4: wail first 51 %
@@ -819,7 +820,7 @@ void DuckTick() {
 
 void __cdecl H_SirenVoice(int idx, int vol, int a3, int a4, int a5) {
     if (g_sirenGain < 0.999f) vol = (int)((float)vol * g_sirenGain);
-    if (g_sirenUs && idx >= 0 && idx < 16) {
+    if (g_sirenUs && idx >= 0 && idx < CARS_MAX) {
         __try { SirenAlternate(idx); }
         __except (EXCEPTION_EXECUTE_HANDLER) { if (++g_faults <= 5) Log("PUR11 siren: fault"); }
     }
@@ -913,8 +914,8 @@ void CarProbeTick() {
     last = tick;
     if (!f) { f = fopen("dx11z_carprobe.bin", "wb"); if (!f) return; }
     const int ncars = *(const int*)(uintptr_t)0x005E8B58;
-    for (int i = 0; i < ncars && i < 16; ++i) {
-        const int car = *(const int*)(uintptr_t)(0x006C88C0 + 4 * i);
+    for (int i = 0; i < ncars && i < CARS_MAX; ++i) {
+        const int car = *(const int*)(uintptr_t)(CARS_L_CARS + 4 * i);
         if (!car) continue;
         const uint32_t hdr[3] = { tick, (uint32_t)i, Rd<uint32_t>(car, 0x52C) };
         fwrite(hdr, 4, 3, f);

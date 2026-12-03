@@ -44,6 +44,8 @@ on Web Audio.
 - **Redrawn road markings** with smooth edges on Hometown and Landstrasse.
 - AI tuned for the converted tracks: speed limits per corner, ramps, recovery when a car is stuck.
 - **Quick Race with up to 15 opponents**: 16 cars on the grid instead of 8.
+- **Twice the traffic**: every traffic setting brings twice as many cars (Quick Race up to 15, career up to 16, 10 on the
+  road around you at once), also with 15 opponents and in Hot Pursuit.
 - **"Similar cars" and "similar tuned" opponents** in Quick Race.
 
 ### Career and cars

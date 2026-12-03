@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <pthread.h>
 #include "cpu.h"
+#include "pu_cars.h"
 #include <stdio.h>
 #include <stdlib.h>
 #if !defined(__wasm__) && !defined(_WIN32)
@@ -393,6 +394,7 @@ int mem_load_pe(const char *path){
     uint8_t *sh    = nt + 24 + optsz;
     mem_init();
     mem_commit(base, imgsz);                 /* the whole image range */
+    mem_commit(CARS_OBJ_REGION, CARS_OBJ_REGION_LEN);   /* TRAFFIC2: moved roadside object table above the image (pu_cars.h) */
     for (int i=0;i<nsec;i++){
         uint8_t *s = sh + i*40;
         char nm[9]={0}; memcpy(nm,s,8);
@@ -406,6 +408,7 @@ int mem_load_pe(const char *path){
         fprintf(stderr,"  loaded %-9s -> 0x%08x  %u bytes\n", nm[0]?nm:"<unnamed>", base+va, n);
     }
     free(buf);
+    pu_cars_tables_init();                   /* TRAFFIC2: moved tables with content (the purgatory waits) */
     fprintf(stderr,"  image 0x%08x .. 0x%08x   resource directory 0x%08x (%u bytes)\n",
             base, base+imgsz, g_res_dir_va, g_res_dir_size);
     return 0;
