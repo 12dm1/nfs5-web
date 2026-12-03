@@ -639,7 +639,7 @@ void r_reflection_next(void){ g_refl_armed = 1; }
  * and darkness at the vertices) over all its paint-page vertices, and the next frame darkens the whole car by it: the paint-page
  * draws by their page, the car's other draws by screen box and depth. The light goes, the sky's reflection stays. */
 typedef struct { int slot; float x0, y0, x1, y1, z0, z1; double n, dark; } CarShade;
-#define CAR_SHADES 48
+#define CAR_SHADES 96   /* paint-page slots drawn in a frame: two a car, up to 32 cars (TRAFFIC2) */
 static CarShade g_cs_cur[CAR_SHADES], g_cs_prev[CAR_SHADES]; static int g_ncs_cur, g_ncs_prev;
 static int g_cs_dark;     /* PERF2: a record of the last frame darkens (cs_factor < 0.995): else cs_apply has nothing to do */
 static CarShade *cs_get(int slot){

@@ -1,6 +1,7 @@
 // nfs5-web PUR-W: the PC wrapper's pursuit_radio.cpp (_mod 6b84805), moved car tables (runtime/pu_cars.h), game calls
 // through GCall/GOrig (runtime/ext/pur_compat.h), hooks entered from runtime/pu_pur.c (pur_radio_* at the end).
 #include "pur_compat.h"
+#include "../pu_cars.h"
 #include "pursuit_radio.h"
 #include "pursuit_fx.h"
 #include "pursuit_rules.h"
@@ -56,17 +57,17 @@ const uint32_t kStopVoice    = 0x00565D60;   // cdecl(voice)
 const uint32_t kSetVolume    = 0x00566340;   // cdecl(voice, 0..127)
 const uint32_t kSfxVolume    = 0x005D1744;   // SFX volume 0..127
 // cars
-const uint32_t kAiObjects    = 0x006CB040;   // AI object per car index
-const uint32_t kPerps        = 0x006C8A40;
+const uint32_t kAiObjects    = CARS_AI_HIGH;   // AI object per car index
+const uint32_t kPerps        = CARS_L_RACER;
 const uint32_t kPerpCount    = 0x005E8AE8;
-const uint32_t kCops         = 0x006C8800;
+const uint32_t kCops         = CARS_L_COPS;
 const uint32_t kCopCount     = 0x005E8ABC;
 const uint32_t kPlayerPerp   = 0x0065741C;
-const uint32_t kCars         = 0x006C88C0;
+const uint32_t kCars         = CARS_L_CARS;
 const uint32_t kCarCount     = 0x005E8B58;
 // fe.txt car[N] block (0x580 bytes): +0x10 .COLOUR (factory colour index), +0x200 .SPEECHCOLOUR
 // (always 14: the FE writes a constant, 004EEFFE), +0x218 .COLORCONFIG = 4 x ARGB (body first)
-const uint32_t kSetupCars    = 0x006C3000;
+const uint32_t kSetupCars    = CARS_INFO;
 const int      kSetupStride  = 0x580;
 const int      kColorConfig  = 0x218;
 
@@ -129,9 +130,9 @@ bool g_newRace = false;
 uint32_t g_cooldown[RK_COUNT] = {};
 unsigned g_played = 0, g_exchanges = 0;
 
-// unit number / voice per cop car index (and virtual units >= 16)
-int8_t g_unitOf[32];
-uint8_t g_voiceOf[32];
+// unit number / voice per cop car index (and virtual units >= CARS_MAX)
+int8_t g_unitOf[2 * CARS_MAX];
+uint8_t g_voiceOf[2 * CARS_MAX];
 uint8_t g_unitUsed = 0;           // bit per unit number given out this race
 int g_unitBase = 0;
 int g_unitSet = 0;                // 0 Central call signs (kUnitNames 0-7), 8 County (8-15)
@@ -159,9 +160,9 @@ void ResetRace() {
     g_newRace = true;
 }
 
-// a stable unit number + voice for a cop (car index 0..15) or a virtual unit (16..31)
+// a stable unit number + voice for a cop (car index 0..CARS_MAX-1) or a virtual unit (CARS_MAX..2*CARS_MAX-1)
 int UnitOf(int id) {
-    if (id < 0 || id >= 32) id = 31;
+    if (id < 0 || id >= 2 * CARS_MAX) id = 2 * CARS_MAX - 1;
     if (g_unitOf[id] < 0) {
         int u = (g_unitBase + id * 3) & 7;
         for (int k = 0; k < 8 && (g_unitUsed & (1u << u)); ++k) u = (u + 1) & 7;
@@ -171,15 +172,15 @@ int UnitOf(int id) {
     }
     return g_unitOf[id];
 }
-int VoiceOf(int id) { UnitOf(id); return g_voiceOf[id < 0 || id >= 32 ? 31 : id]; }
+int VoiceOf(int id) { UnitOf(id); return g_voiceOf[id < 0 || id >= 2 * CARS_MAX ? 2 * CARS_MAX - 1 : id]; }
 
 // a virtual unit (no car) other than `notId`
 int VirtualUnit(int notId) {
     for (int k = 0; k < 16; ++k) {
-        const int id = 16 + RandN(16);
+        const int id = CARS_MAX + RandN(CARS_MAX);
         if (id != notId) return id;
     }
-    return 17;
+    return CARS_MAX + 1;
 }
 
 // ------------------------------------------------------------- the bank ---
@@ -327,7 +328,7 @@ void Click(uint8_t kind) { if (g_cfg.clicks) Push(kind, rp::G_CLICK, rp::V_FX); 
 
 int CarByIndex(int idx) {
     const int n = G<int>(kCarCount);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = G<int>(kCars + 4 * i);
         if (car && Rd<int>(car, 0x520) == idx) return car;
     }
@@ -336,7 +337,7 @@ int CarByIndex(int idx) {
 
 int AiOf(int car) {
     const int idx = Rd<int>(car, 0x520);
-    return (idx >= 0 && idx < 16) ? G<int>(kAiObjects + 4 * idx) : 0;
+    return (idx >= 0 && idx < CARS_MAX) ? G<int>(kAiObjects + 4 * idx) : 0;
 }
 
 float Dist(int a, int b) {
@@ -357,7 +358,7 @@ int NearestCop(int suspect, bool chasingOnly) {
     const int P = suspect ? AiOf(suspect) : 0;
     int best = -1;
     float bestD = 1e30f;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int cop = G<int>(kCops + 4 * i);
         if (!cop) continue;
         const int A = AiOf(cop);
@@ -428,8 +429,8 @@ void CallIn(uint8_t k, int voice, int unit) {
 
 int OtherCop(int copId) {
     const int n = G<int>(kCopCount);
-    int list[16], m = 0;
-    for (int i = 0; i < n && i < 16; ++i) {
+    int list[CARS_MAX], m = 0;
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int cop = G<int>(kCops + 4 * i);
         if (cop && Rd<int>(cop, 0x520) != copId) list[m++] = Rd<int>(cop, 0x520);
     }
@@ -655,7 +656,7 @@ bool Exchange(int kind, int copIdx, int suspectIdx) {
     if (g_cooldown[kind] && tick < g_cooldown[kind]) return false;
     const bool busy = g_qn > 0 || VoicePlaying();
     const int pi = G<int>(kPlayerPerp);
-    const int playerCar = (pi >= 0 && pi < 16) ? G<int>(kPerps + 4 * pi) : 0;
+    const int playerCar = (pi >= 0 && pi < CARS_MAX) ? G<int>(kPerps + 4 * pi) : 0;
     g_toPlayer = suspectIdx < 0 || !playerCar || Rd<int>(playerCar, 0x520) == suspectIdx;
     // the player (a cop) at an AI racer's stop hears the megaphone; a ticket far away is a radio report
     const int stopCar = !g_toPlayer && suspectIdx >= 0 ? CarByIndex(suspectIdx) : 0;
@@ -759,7 +760,7 @@ struct AutoState {
     float prevSpeed = 0.0f;
     uint32_t speedTick = 0;
     float evadePeak = 0.0f;
-    uint8_t copWrecked[16] = {};
+    uint8_t copWrecked[CARS_MAX] = {};
     uint32_t pursuitSince = 0;   // PUR13: one level, so backup is called after a while instead of on a level up
     bool backupCalled = false;
 };
@@ -767,18 +768,18 @@ AutoState g_auto;
 
 // PUR13: the AI racers' pursuits are on the radio too (start, ticket, evade, arrest; the megaphone only at the player's own stop)
 struct AiWatch { int car = 0; PursuitState prev; bool valid = false; };
-AiWatch g_aiWatch[16];
+AiWatch g_aiWatch[CARS_MAX];
 
 void AutoTickAi(uint32_t tick) {
     (void)tick;
     const int pi = G<int>(kPlayerPerp);
     const int n = G<int>(kPerpCount);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         if (i == pi) continue;
         const int car = G<int>(kPerps + 4 * i);
         if (!car) continue;
         const int idx = Rd<int>(car, 0x520);
-        if (idx < 0 || idx >= 16) continue;
+        if (idx < 0 || idx >= CARS_MAX) continue;
         PursuitState st;
         if (!PursuitRules_Get(idx, &st)) continue;
         AiWatch& w = g_aiWatch[idx];
@@ -814,10 +815,10 @@ void AutoTick(uint32_t tick) {
         g_auto.prevSpeed = v;
         g_auto.speedTick = tick;
         const int n = G<int>(kCopCount);
-        for (int i = 0; i < n && i < 16; ++i) {
+        for (int i = 0; i < n && i < CARS_MAX; ++i) {
             const int cop = G<int>(kCops + 4 * i);
             const int ci = cop ? Rd<int>(cop, 0x520) : -1;
-            if (ci >= 0 && ci < 16) g_auto.copWrecked[ci] = Rd<int>(cop, 0x42C) != 0;
+            if (ci >= 0 && ci < CARS_MAX) g_auto.copWrecked[ci] = Rd<int>(cop, 0x42C) != 0;
         }
         return;
     }
@@ -867,11 +868,11 @@ void AutoTick(uint32_t tick) {
     }
     // a cop wrecked by a heavy hit (+42C set by 00494500)
     const int n = G<int>(kCopCount);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int cop = G<int>(kCops + 4 * i);
         if (!cop) continue;
         const int ci = Rd<int>(cop, 0x520);
-        if (ci < 0 || ci >= 16) continue;
+        if (ci < 0 || ci >= CARS_MAX) continue;
         const uint8_t w = Rd<int>(cop, 0x42C) != 0;
         if (w && !g_auto.copWrecked[ci] && st.inPursuit) Exchange(RK_COP_DISABLED, ci, idx);
         g_auto.copWrecked[ci] = w;

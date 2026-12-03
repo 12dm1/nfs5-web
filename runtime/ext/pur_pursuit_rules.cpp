@@ -1,6 +1,7 @@
 // nfs5-web PUR-W: the PC wrapper's pursuit_rules.cpp (_mod 6b84805), moved car tables (runtime/pu_cars.h), game calls
 // through GCall/GOrig (runtime/ext/pur_compat.h), hooks entered from runtime/pu_pur.c (pur_rules_* at the end).
 #include "pur_compat.h"
+#include "../pu_cars.h"
 #include "pursuit_rules.h"
 #include "cop_ai.h"
 #include "pursuit_fx.h"
@@ -13,10 +14,10 @@ namespace {
 const uint32_t kSchedCall   = 0x004150A9;   // call 00406720 (AI scheduler) in the sim step 00414FF0
 const uint32_t kScheduler   = 0x00406720;
 const uint32_t kSimTick     = 0x00606AC4;
-const uint32_t kAiObjects   = 0x006CB040;   // AI object per car index (car+520)
-const uint32_t kPerps       = 0x006C8A40;   // pursuable cars (flag 0x100)
+const uint32_t kAiObjects   = CARS_AI_HIGH;   // AI object per car index (car+520)
+const uint32_t kPerps       = CARS_L_RACER;   // pursuable cars (flag 0x100)
 const uint32_t kPerpCount   = 0x005E8AE8;
-const uint32_t kCops        = 0x006C8800;
+const uint32_t kCops        = CARS_L_COPS;
 const uint32_t kCopCount    = 0x005E8ABC;
 const uint32_t kStockLevel0 = 0x005CB7D0;   // level record 0 (0x34 bytes): +00 cop quota, +04 SuperCop quota
 const uint32_t kLimitCall   = 0x004039A4;   // call 0040AF60 (returns the constant 22 m/s) in the offence detector 00403990
@@ -71,7 +72,7 @@ struct Perp {
     uint32_t pursuitTicks = 0;  // time in pursuit in this race (PursuitState::pursuitS)
     uint32_t pursuitLast = 0;
 };
-Perp g_perps[16];
+Perp g_perps[CARS_MAX];
 int g_copResult = 0;          // PUR9: 1 cops win, 2 cops lose (player as a cop)
 uint32_t g_copResultTick = 0;
 bool g_copEnded = false;
@@ -81,14 +82,14 @@ template <class T> void Wr(int base, int off, T v) { *(T*)(uintptr_t)(base + off
 
 int AiOf(int car) {
     const int idx = Rd<int>(car, 0x520);
-    return (idx >= 0 && idx < 16) ? *(const int*)(uintptr_t)(kAiObjects + 4 * idx) : 0;
+    return (idx >= 0 && idx < CARS_MAX) ? *(const int*)(uintptr_t)(kAiObjects + 4 * idx) : 0;
 }
 
 // The player as a cop: class HumanCop (+52C 0x200) - in the racer lists, but hunts.
 // The player's own cop car (HUD, siren key, the cop team's result): the local one only.
 int HumanCopCar() {
     const int pi = *(const int*)(uintptr_t)kPlayerPerp;
-    const int car = (pi >= 0 && pi < 16) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
+    const int car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
     return car && (Rd<uint32_t>(car, 0x52C) & 0x200) ? car : 0;
 }
 
@@ -96,7 +97,7 @@ int HumanCopCar() {
 int HumanCops(int* out, int cap) {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     int k = 0;
-    for (int i = 0; i < n && i < 16 && k < cap; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX && k < cap; ++i) {
         const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (car && (Rd<uint32_t>(car, 0x52C) & 0x200) && Rd<int>(car, 0xB50) == 0) out[k++] = car;
     }
@@ -167,7 +168,7 @@ float NearestCop(int car);
 
 void TickPerp(int car, uint32_t tick) {
     const int idx = Rd<int>(car, 0x520);
-    if (idx < 0 || idx >= 16) return;
+    if (idx < 0 || idx >= CARS_MAX) return;
     const int P = AiOf(car);
     if (!P) return;
     Perp& st = g_perps[idx];
@@ -265,7 +266,7 @@ void TickPerp(int car, uint32_t tick) {
     float dmin = 1e9f, dany = 1e9f;
     int chasing = 0;
     const int nCops = *(const int*)(uintptr_t)kCopCount;
-    for (int i = 0; i < nCops && i < 16; ++i) {
+    for (int i = 0; i < nCops && i < CARS_MAX; ++i) {
         const int cop = *(const int*)(uintptr_t)(kCops + 4 * i);
         if (!cop || !Rd<uint8_t>(cop, 0x7F)) continue;
         const int A = AiOf(cop);
@@ -403,7 +404,7 @@ void Tick() {
     CopAi_Tick();
     PursuitFx_Tick();
     const int n = *(const int*)(uintptr_t)kPerpCount;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (car) TickPerp(car, tick);
     }
@@ -411,12 +412,12 @@ void Tick() {
     // finishing = they lose; the player's race ends 4 s later (B50 2 / 3).
     if (const int hc = HumanCopCar()) {
         int racing = 0, finished = 0;
-        for (int i = 0; i < n && i < 16; ++i) {
+        for (int i = 0; i < n && i < CARS_MAX; ++i) {
             const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
             if (!car || car == hc) continue;
             const int b50 = Rd<int>(car, 0xB50);
             const int idx = Rd<int>(car, 0x520);
-            const bool arrested = idx >= 0 && idx < 16 && g_perps[idx].car == car && g_perps[idx].arrested;
+            const bool arrested = idx >= 0 && idx < CARS_MAX && g_perps[idx].car == car && g_perps[idx].arrested;
             if (b50 == 0 && !arrested) ++racing;
             else if (b50 == 2 && !arrested) ++finished;
         }
@@ -441,7 +442,7 @@ void Tick() {
     // share the cops between the wanted cars: quota = cops / wanted (rounded up)
     if (g_cfg.splitCops) {
         int wanted = 0;
-        for (int i = 0; i < n && i < 16; ++i) {
+        for (int i = 0; i < n && i < CARS_MAX; ++i) {
             const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
             const int P = car ? AiOf(car) : 0;
             if (P && Rd<int>(car, 0xB50) == 0 && Rd<int>(P, 0x78) != 0) ++wanted;
@@ -455,7 +456,7 @@ void Tick() {
     }
     if (g_cfg.debugResetS > 0.0f && tick > 0 && tick % (uint32_t)(g_cfg.debugResetS * 64) == 0) {
         const int pi = *(const int*)(uintptr_t)kPlayerPerp;
-        const int car = (pi >= 0 && pi < 16) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
+        const int car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
         if (car) {
             *(int*)(uintptr_t)(car + 0x540) = 0;
             GCall(0x0040F540, car, 1, 0);
@@ -548,7 +549,7 @@ float AiLimit(int car) {
 float NearestCop(int car) {
     float d = 1e9f;
     const int nCops = *(const int*)(uintptr_t)kCopCount;
-    for (int i = 0; i < nCops && i < 16; ++i) {
+    for (int i = 0; i < nCops && i < CARS_MAX; ++i) {
         const int cop = *(const int*)(uintptr_t)(kCops + 4 * i);
         if (!cop || !Rd<uint8_t>(cop, 0x7F)) continue;
         const int A = AiOf(cop);
@@ -611,7 +612,7 @@ float __cdecl H_SpeedLimit() {
         // the human anywhere on the track as soon as any cop is out)
         if (g_cfg.seen) {
             const int pi = *(const int*)(uintptr_t)kPlayerPerp;
-            const int car = (pi >= 0 && pi < 16) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
+            const int car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
             if (car && NearestCop(car) > g_cfg.aiWantedM) return 1e6f;
         }
         if (!g_cfg.speedLimits) return stock;
@@ -626,7 +627,7 @@ float __cdecl H_SpeedLimit() {
         }
         if (g_hsTrack < 0) return stock;
         const int pi = *(const int*)(uintptr_t)kPlayerPerp;
-        const int car = (pi >= 0 && pi < 16) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
+        const int car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
         if (!car) return stock;
         return HsLimit(g_hsTrack, Rd<int16_t>(car, 8));
     }
@@ -644,7 +645,7 @@ int PursuitRules_HumanCop() { return g_installed ? HumanCopCar() : 0; }
 int PursuitRules_CopResult() { return g_copResult; }
 
 bool PursuitRules_Held(int carIndex) {
-    if (!g_installed || carIndex < 0 || carIndex >= 16 || !g_perps[carIndex].car) return false;
+    if (!g_installed || carIndex < 0 || carIndex >= CARS_MAX || !g_perps[carIndex].car) return false;
     const Perp& st = g_perps[carIndex];
     // a car just let go with a ticket stays put at the stop (often boxed in by the cops)
     // for the ticket grace: no AI5 respawn out of it
@@ -654,7 +655,7 @@ bool PursuitRules_Held(int carIndex) {
 }
 
 bool PursuitRules_Get(int carIndex, PursuitState* out) {
-    if (!out || carIndex < 0 || carIndex >= 16 || !g_perps[carIndex].car) return false;
+    if (!out || carIndex < 0 || carIndex >= CARS_MAX || !g_perps[carIndex].car) return false;
     const Perp& st = g_perps[carIndex];
     const uint32_t tick = *(const uint32_t*)(uintptr_t)kSimTick;
     const int P = *(const int*)(uintptr_t)(kAiObjects + 4 * carIndex);
