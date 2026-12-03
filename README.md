@@ -53,6 +53,11 @@ on Web Audio.
   are open, and the garage holds 22 of the best cars, fully tuned where the game has parts for them, with 2,000,000 to spend.
 - **The 959, 928 GTS, 911 GT2 and 911 GT3 Cup in career**: sold in their real years, allowed in club events, and driven by
   opponents there.
+- **Any rims on any car**: 30 wheels, from the 356's steel discs to the GT2, GT1 and 996 Turbo ones, under their real names
+  (Fuchs, Cookie Cutter, Telephone Dial, Turbo Twist...). A wheel is sold from the year a car first had it; painted wheels
+  take the colour of the car they are on.
+- **The parts shop and the car setup page show your car**: a highlighted part is tried on at once.
+- **The 911 GT3 engine lid with its wing for the 996** Carrera and Turbo: 10 % more rear downforce for 9 kg.
 - **The single player car list follows your career**: a car opens there once the career reaches its first year of sale.
 
 ### Online and saves

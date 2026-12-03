@@ -284,6 +284,7 @@ static void add_lid(CPU *c){
             MR16(r + 4) = (uint16_t)WING_NAME;
             memset(g_mem + r + 8, 0, 0x1E); memcpy(g_mem + r + 8, "911 (996)", 9);
             MR16(r + 0x46) = 1999;                                          /* the year it came (the GT2 lid: 1996) */
+            MRF32(r + 0x54) = 9.0f; MRF32(r + 0xC4) = 20.0f;                /* weight, rear downforce (user 2026-12-03; the GT2 lid: 25, 30) */
             MR16(r + 0x5C) = 2700;                                          /* price (the GT2 lid 2400) */
             MR16(r + 0x8C) = 3;
             const int16_t tr[9] = { 0, 16, WING_VAR, 0, 42, 0, 0, 6, 0 };
