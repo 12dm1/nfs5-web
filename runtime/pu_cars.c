@@ -79,17 +79,38 @@ void pu_cars_chk_dump(void){
 /* ---- the race setup block: reset and replay copies (pu_hooks.c) ---- */
 _Static_assert(CARS_INFO_OLD + CARS_INFO_OLDN * CARS_INFO_STRIDE == CARS_SETUP + CARS_SETUP_LEN, "carInfo ends the setup block");
 _Static_assert(CARS_INFO_X + (CARS_MAX - CARS_INFO_OLDN) * CARS_INFO_STRIDE <= CARS_REGION_END, "shadow fits");
-/* CARS2: cars and smackables (signs, cones: NUMSMACKABLES 65807C) share the engine's object list of 128 (descriptions
- * 628FC0[128], pointers 5E8C24[128]; 004A1280 reads (id & 0x7F) - numcars).  The converter keeps at most 119 on a track
- * (128 - 9 cars); with 16 racers Empire City and Snowy Ridge overran it and the race crashed as it started.  Hook
- * 00414E1C, right after 004A17F0 counted them and before 004110A0 builds the race's objects: with more than 9 cars
- * the last ones are not created (the count of 9 or fewer cars keeps the stock behaviour). */
+/* CARS2: cars and smackables (signs, cones: NUMSMACKABLES 65807C) share the engine's object ids (0040F160, counter 5E8BD0:
+ * cars first, then the smackables; descriptions 628FC0, pointers 5E8C24; 004A1280 reads table[(id & 0x7F) - numcars]).  Stock
+ * holds 128; the converter keeps at most 119 on a track (128 - 9 cars), so 16 racers on Empire City or Snowy Ridge overran it.
+ * TRAFFIC2 (2026-12-03): the two tables moved to 256 entries and the mask is 0xFF (pu_cars.h, patches/exe_v35.txt), so 32 cars
+ * and 119 objects fit.  Hook 00414E1C, right after 004A17F0 counted them and before 004110A0 builds the race's objects: past
+ * CARS_OBJECTS the last ones are not created. */
 void pu_cars_smack_cap(void){
     const int32_t cars = (int32_t)MR32(CARS_NUMCARS), smack = (int32_t)MR32(CARS_NUMSMACK);
     const int32_t cap = (int32_t)CARS_OBJECTS - (cars > 9 ? cars : 9);
+    fprintf(stderr, "[cars] race: %d cars (1 + %d opponents, the rest cops and traffic), %d roadside objects\n",
+            cars, (int)MR32(CARS_NUMCARS + 8u), smack);
     if (smack <= cap) return;
     MR32(CARS_NUMSMACK) = (uint32_t)(cap > 0 ? cap : 0);
-    fprintf(stderr, "[cars] roadside objects %d -> %d: %d cars share the object list of %u\n", smack, cap, cars, CARS_OBJECTS);
+    fprintf(stderr, "[cars] roadside objects %d -> %d: %d cars share the object ids (%u)\n", smack, cap, cars, CARS_OBJECTS);
+}
+
+/* TRAFFIC2: a car sent to purgatory (0040DE10: traffic far from the player, a cop off the chase) waits
+ * (rand16 x table[traffic count] >> 16) + 1 ticks, x5 for any car but the buses, counted down from tick 960 (0040E140)
+ * before the gate 0040E060 lets it back on the road.  The stock table 5CC4A0 has 12 entries (25 .. 1200, more cars =
+ * longer waits); 12 and 13 read 255.0 floats and 15 a 5 of the next table, so 15 traffic cars all came out at once at
+ * 15 s, next to the player at the start, and cops came back at once too.  Twice the cars keep the stock wait of half as
+ * many (light 5 -> stock 2, medium 10 -> 5, heavy 15 -> 7; career 4/8/16 -> 2/4/8): each car comes and goes as in
+ * stock, there are twice as many.  `TRAF_WAIT=stock` keeps the stock entries (by count, 11 and up the last). */
+void pu_cars_tables_init(void){
+    const uint32_t old = CARS_TRAF_WAIT_OLD, n_old = 12u, n = CARS_TRAF_WAIT_LEN / 4u;
+    const char *e = getenv("TRAF_WAIT");
+    const int stock = e && !strcmp(e, "stock");
+    for (uint32_t i = 0; i < n; i++){
+        uint32_t k = stock ? i : i / 2u;
+        if (k > n_old - 1u) k = n_old - 1u;
+        MR32(CARS_TRAF_WAIT + 4u * i) = MR32(old + 4u * k);
+    }
 }
 
 void pu_cars_setup_hook(uint32_t ip){

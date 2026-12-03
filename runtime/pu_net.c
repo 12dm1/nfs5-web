@@ -34,7 +34,7 @@ void pur_net_flags(CPU *c, uint32_t buf);
 #define CATALOGUE 0x006919E8u
 #define FED_GRACE 96u                     /* 1.5 s of sim ticks: after that a silent car is a bot */
 
-static uint32_t g_fed[16], g_last_tick, g_packets, g_pkt;
+static uint32_t g_fed[CARS_MAX], g_last_tick, g_packets, g_pkt;
 static int g_in_send;
 
 static void note_fed(uint32_t car){
@@ -51,7 +51,7 @@ void sub_0055d4d0(CPU *restrict c){
     const uint32_t comms = MR32(COMMS);
     if (!comms || MR32(comms + 0xDC) != 0) return;               /* only the game's creator owns the bots */
     const uint32_t eax = c->eax, now = MR32(SIMTICK), mine = MR32(MYCAR);
-    if (now < g_last_tick || !g_last_tick) for (int i = 0; i < 16; i++) g_fed[i] = now;   /* a new race */
+    if (now < g_last_tick || !g_last_tick) for (int i = 0; i < CARS_MAX; i++) g_fed[i] = now;   /* a new race */
     g_last_tick = now;
     if (now < FED_GRACE) return;
     if (!g_pkt) g_pkt = gheap_alloc(1, 0x28, 1);

@@ -191,3 +191,44 @@ of bounds" when the player crossed the line near the front (other places wrote t
 A scan for other stack arrays indexed next to reads of the car and racer counts (5E8AE8, 5E8B58, 658080) found none
 indexed by car: 00405AD0 (traffic lane), 00402790 (axis), 004A7DC0 (k nearest cars, k from its caller), 004B00D2 (parity),
 004B4FD0 (network humans, at most 8).
+
+## TRAFFIC2: double traffic, 32 cars, 256 object ids (2026-12-03)
+
+User request: twice the traffic at every level, with 15 opponents and on tracks full of roadside objects.
+
+- **Counts** (patches/exe_v35.txt): Quick Race and Knockout take `level x 5.0` (operand 004FC13D / 004FC2D5 -> 5B2400):
+  0/5/10/15 cars; the career tables 5DB43C/5DB44C/5DB45C 0/4/8/16. Traffic cars on the road at once (purgatory gate
+  0040E060, table 5CC480, single player) 5 -> 10; the rest wait in purgatory as before. Network stays at 1.
+- **Cars**: CARS_MAX 32 (16 racers + 15 traffic = 31). Every moved table in pu_cars.h was relaid for 32 slots; the
+  AI pool takes 48 objects, the engine-load id table 64 (004A876F clears 64). The total clamp at 004ED38B/8F is 32.
+- **Object ids**: cars, then roadside objects (Car_tObj flag 0x80, 0040F160) share one id space. 004A1280 (passed
+  `id|0x100`) and 004A1510 masked with 0x7F; now `movzx` (0xFF). The pointer table 5E8C24 moved to 0x6D5400 (256) and
+  the descriptions 628FC0 (0x594 each) to 0x700000 (256 x 0x594), above the image: mem_load_pe commits
+  CARS_OBJ_REGION. pu_cars_smack_cap now caps at 256 - cars, so the converter's 119 objects stay with 31 cars.
+- **Race setup stream** ("FE Data Stream", token pairs, 004EDB20/004EDB50): 004B6660 took a pool block of [5D6820] =
+  0x8000 and shrank it; 004ED5D0 grew it in place to 0x6E20 for the cars. With 31 cars the writes ran past the block
+  and broke the next pool header: the allocator (00531CA0) then walked the list forever (watchdog eip 00531D0C).
+  Now 0x20000 without the shrink (004B66B6), 0x20000 after the race (00415586), the grow 0x1C000 (004ED617).
+- **fe_out.txt** (004B6600) prints the stream as text into a fixed 0x8000 pool buffer without a bound: 0x40000 (004B6606).
+- **Extensions** (runtime/ext/pur_*.cpp, pu_net.c, pu_interp.c): the table addresses come from pu_cars.h, car-index
+  arrays are CARS_MAX; radio units: cops 0..31, virtual units 32..63; the interpolation captures 256 objects.
+
+Tests (Chrome, GT1, "similar cars", 15 opponents, heavy): Lost Canyons 60 s, Empire City 50 s, Snowy Ridge 50 s and
+40 s with frame shots (traffic on the road), two races in a row via the menu; Hot Pursuit with 3 opponents + 4 cops +
+15 traffic 60 s (with 15 opponents the pursuit has no cops, as stock: 7 - racers); Azur, 7 opponents, light = 5
+traffic cars. Game thread on the PC: 5.3-7.5 ms a frame without traffic, 5.6-6.1 ms with heavy (no visible cost).
+Not checked: replays of a 31-car race, the MacBook frame rate, online.
+
+### TRAFFIC2 follow-up (user test, Hot Pursuit, 2026-12-03)
+
+- **Traffic burst at 15 s, physics stall.** A car sent to purgatory (0040DE10) waits `(rand16 x table[traffic count] >> 16) + 1`
+  ticks (x5 but for buses), counted down from tick 960 (0040E140). The table 5CC480+0x20 = 5CC4A0 has 12 entries; 15 read a 5,
+  so all 15 came out at 15 s next to the player, on top of each other, and the collision code took 15+ s a frame (watchdog
+  eip 00497DD4). The table moved to TRAF_WAIT (pu_cars.h, 64 entries, filled by pu_cars_tables_init): twice the cars keep the
+  stock wait of half as many. `TRAF_WAIT=stock` keeps the stock entries.
+- **Empty road once the player pulls away.** A car leaving purgatory is placed near a random pursuable racer (00407290) and
+  stays while any racer is within 400 m (00407030). Both now read the humans (patches/exe_v35.txt).
+- **Glass reflections on the player's car.** pu_paint.c kept 24 glass pages (12 cars) and 48 paint pages: the first built
+  (the player's) was evicted before its upload. Both are 2 x CARS_MAX + 16; r_web.c CAR_SHADES 96.
+- **Cops on a point-to-point track** (pur_cop_ai.cpp Director): 1 behind the grid (circuit_grid) as on a circuit, the roadblock
+  pair, the rest wait at the roadside along the route past the pair (ambush 2, hold 3600 s). Circuits unchanged.

@@ -1,6 +1,7 @@
 // nfs5-web PUR-W: the PC wrapper's cop_ai.cpp (_mod 6b84805), moved car tables (runtime/pu_cars.h), game calls through
 // GCall/GOrig (runtime/ext/pur_compat.h), hooks entered from runtime/pu_pur.c (pur_copai_* at the end).
 #include "pur_compat.h"
+#include "../pu_cars.h"
 #include "cop_ai.h"
 #include "pursuit_rules.h"
 #include <algorithm>
@@ -15,7 +16,7 @@ namespace {
 const uint32_t kChaseVtbl   = 0x005B26C8;   // AIState_Chase vtable, [0] = update
 const uint32_t kChaseUpdate = 0x0040CF70;   // __fastcall(this = chase state S)
 const uint32_t kSimTick     = 0x00606AC4;
-const uint32_t kAiObjects   = 0x006CB040;   // AI object per car index (car+520)
+const uint32_t kAiObjects   = CARS_AI_HIGH;   // AI object per car index (car+520)
 const uint32_t kTrackData   = 0x00628BC0;   // -> [count, ., ., slices]; stride 0x50, centre +4
 const uint32_t kLinearTrack = 0x00657494;   // fe.txt LINEAR_TRACK (1 = point to point)
 const uint32_t kDespawnDist = 0x005B25C8;   // 216.0f, read only by 004071E0 (00407258)
@@ -31,7 +32,7 @@ const uint32_t kPuppet      = 0x00408360;
 const uint32_t kPuppetCtl   = 0x00516950;
 const uint32_t kPlannerCall = 0x00499227;
 const uint32_t kPlanner     = 0x0040B650;
-const uint32_t kCarTable    = 0x006C88C0;
+const uint32_t kCarTable    = CARS_L_CARS;
 const uint32_t kCarCountA   = 0x005E8B58;
 // The per-car callbacks are copied into the sim task list at race start
 // (00411130 -> 00414C30): [list] +4 count, entries of 0x10 from +8 = {priority,
@@ -50,9 +51,9 @@ const uint32_t kSpawnPick     = 0x00405440;
 // racer, which is far away from a cop spawned ahead: it would despawn at once.
 const uint32_t kSpawnPlaceCall = 0x00404238;
 const uint32_t kSpawnPlace     = 0x00407890;
-const uint32_t kPerps         = 0x006C8A40;   // pursuable cars (racers)
+const uint32_t kPerps         = CARS_L_RACER;   // pursuable cars (racers)
 const uint32_t kPerpCount     = 0x005E8AE8;
-const uint32_t kCopList       = 0x006C8800;
+const uint32_t kCopList       = CARS_L_COPS;
 const uint32_t kCopCount      = 0x005E8ABC;
 const uint32_t kPlayerPerp    = 0x0065741C;
 const uint32_t kReverse       = 0x00657430;
@@ -64,7 +65,7 @@ const uint32_t kRacingLine    = 0x005E671C;
 // HUD race time is tick - 0x1C0): before that the countdown runs.
 const int kGoTick = 0x1C0;
 // Race standings: [00608B38 + 16*k] = car index in position k+1 (00416AC0), k < [005E8AE8].
-const uint32_t kStandings = 0x006CC060;
+const uint32_t kStandings = CARS_FINISH;
 
 int SwapTasks(int car, uint32_t fromPhys, uint32_t toPhys, uint32_t fromCtl, uint32_t toCtl) {
     const int list = *(const int*)(uintptr_t)kTaskList;
@@ -156,9 +157,9 @@ struct CopState {
 };
 unsigned g_pits = 0;
 unsigned g_shoves = 0;
-CopState g_cops[16];
-bool g_fullRate[16];
-int g_fullOld[16];
+CopState g_cops[CARS_MAX];
+bool g_fullRate[CARS_MAX];
+int g_fullOld[CARS_MAX];
 
 // Director (PUR13): per cop, how it was spawned and whether it waits in ambush.
 struct DirCop {
@@ -175,10 +176,10 @@ struct DirCop {
     bool grid = false;      // started behind the grid
 };
 int g_rbAnnounced = -100000;
-DirCop g_dir[16];
+DirCop g_dir[CARS_MAX];
 int g_dirRace = -1;         // first tick of the race the plan belongs to
 int g_dirLast = 0;
-int g_dirGrid = 0, g_dirAhead = 0;
+int g_dirGrid = 0, g_dirAhead = 0, g_dirRoute = 0;
 int g_dirAheadSlice = -1;
 unsigned g_dirLogs = 0;
 // spawn points used in this race: two cops on one spot overlap, the physics blows up
@@ -195,7 +196,7 @@ struct TSpeed {
     int n = 0, head = 0;
     int pounceUntil = -1;
 };
-TSpeed g_tspeed[16];
+TSpeed g_tspeed[CARS_MAX];
 
 enum Role { kRear = 0, kSide = 1, kSide2 = 2, kBlock = 3, kBack = 4, kSolo = 5 };
 const char* const kRoleName[] = { "rear", "side", "side2", "block", "back", "solo" };
@@ -240,11 +241,11 @@ struct Trail {
     int lastSlice = -1;
     int lastTick = 0;
 };
-Trail g_trails[16];
+Trail g_trails[CARS_MAX];
 
 void RecordTrail(const Slices& s, int T, int tick) {
     const int idx = Rd<int>(T, 0x520);
-    if (idx < 0 || idx >= 16) return;
+    if (idx < 0 || idx >= CARS_MAX) return;
     Trail& tr = g_trails[idx];
     if (tr.car != T || (int)tr.speed.size() != s.n || tick < tr.lastTick) {
         tr.speed.assign(s.n, 0.0f);
@@ -569,7 +570,7 @@ bool LineLat(const Slices& sl, int j, float& lat) {
 // the slice edges of the converted tracks are not where their road is.
 bool DrivenLat(int j, float& lat) {
     int best = -1000000;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < CARS_MAX; ++i) {
         const Trail& tr = g_trails[i];
         if (!tr.car || j < 0 || j >= (int)tr.stamp.size() || tr.stamp[j] <= best) continue;
         if (Rd<uint32_t>(tr.car, 0x52C) & 0x20) continue;
@@ -609,13 +610,13 @@ bool RacerSpan(const Slices& sl, int rd, int& lead, int& rear) {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     const int pi = *(const int*)(uintptr_t)kPlayerPerp;
     int ref = -1;
-    if (pi >= 0 && pi < n && pi < 16) {
+    if (pi >= 0 && pi < n && pi < CARS_MAX) {
         const int car = *(const int*)(uintptr_t)(kPerps + 4 * pi);
         if (car) ref = Rd<int16_t>(car, 8);
     }
     float best = -1e9f, worst = 1e9f;
     lead = rear = -1;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!car || Rd<int>(car, 0xB50) != 0 || (Rd<uint32_t>(car, 0x52C) & 0x200)) continue;
         const int s = Rd<int16_t>(car, 8);
@@ -645,14 +646,14 @@ float LapLength(const Slices& sl) {
 int Director(int A) {
     const int C = Rd<int>(A, 4);
     const int idx = C ? Rd<int>(C, 0x520) : -1;
-    if (idx < 0 || idx >= 16) return 0;
+    if (idx < 0 || idx >= CARS_MAX) return 0;
     const int tick = *(const int*)(uintptr_t)kSimTick;
     Slices sl;
     if (!GetSlices(sl)) return 0;
     if (g_dirRace < 0 || tick < g_dirLast) {
         for (DirCop& d : g_dir) d = DirCop();
         g_dirRace = tick;
-        g_dirGrid = g_dirAhead = 0;
+        g_dirGrid = g_dirAhead = g_dirRoute = 0;
         g_dirAheadSlice = -1;
         g_dirUsedN = 0;
     }
@@ -668,10 +669,18 @@ int Director(int A) {
     const bool spread = sl.ring && g_cfg.circuitSpread;
     if (spread) aheadWant = nCops - (g_cfg.circuitGrid < nCops ? g_cfg.circuitGrid : nCops);
     if (aheadWant < 0) aheadWant = 0;
-    const int gridWant = nCops - aheadWant;
+    // a sprint (user 2026-12-03: three cops behind the grid, the pair ahead, then nobody for the rest of the route):
+    // circuit_grid cops behind the grid as on a circuit, the roadblock pair, and the rest wait one by one along the
+    // route past the pair (parked; they hunt once the leader has passed, as the pair does)
+    int routeWant = 0;
+    if (!sl.ring && g_cfg.circuitSpread) {
+        routeWant = nCops - aheadWant - (g_cfg.circuitGrid < nCops ? g_cfg.circuitGrid : nCops);
+        if (routeWant < 0) routeWant = 0;
+    }
+    const int gridWant = nCops - aheadWant - routeWant;
     int slice = -1;
     const char* what = "";
-    float walked = 0;
+    float walked = 0, routeHold = 0.0f;
     if (dc.spawns == 0 && g_dirGrid < gridWant) {
         const int k = g_dirGrid++;
         slice = Walk(sl, rear, -rd, 25.0f + 10.0f * (float)k, &walked);
@@ -730,6 +739,38 @@ int Director(int A) {
             what = "ahead (roadblock)";
         }
         dc.ambush = 1;
+    } else if (dc.spawns == 0 && g_dirRoute < routeWant) {
+        // past the roadblock pair's place: the rest of the route in routeWant + 1 parts
+        const int k = g_dirRoute++;
+        float rest = 0;
+        Walk(sl, lead, rd, 1e9f, &rest);
+        float from = g_cfg.aheadMaxM + 300.0f;
+        if (from > rest * 0.6f) from = rest * 0.6f;
+        const float want = from + (rest - from) * (float)(k + 1) / (float)(routeWant + 1);
+        slice = Walk(sl, lead, rd, want, &walked);
+        for (int tries = 0; tries < 12; ++tries) {             // keep 15 m from every other spawn
+            bool taken = false;
+            for (int u = 0; u < g_dirUsedN && !taken; ++u) {
+                const float* a = sl.Centre(slice);
+                const float* b = sl.Centre(g_dirUsed[u]);
+                taken = (a[0] - b[0]) * (a[0] - b[0]) + (a[2] - b[2]) * (a[2] - b[2]) < 15.0f * 15.0f;
+            }
+            if (!taken) break;
+            slice = Walk(sl, slice, rd, 20.0f);
+        }
+        dc.slice = slice;
+        float left, right;
+        RoadEdges(sl, dc.slice, left, right);
+        float line;
+        if (LineLat(sl, dc.slice, line) && line > left - 2.0f && line < right + 2.0f) {
+            line = Clamp(line, left + 2.0f, right - 2.0f);
+            dc.lat = Clamp((right - line) > (line - left) ? line + 5.0f : line - 5.0f, left + 2.0f, right - 2.0f);
+        } else {
+            dc.lat = left + 0.72f * (right - left);
+        }
+        dc.ambush = 2;                                          // at the roadside, off when a racer is close (AmbushHold)
+        routeHold = 3600.0f;                                    // not the 150 s of an ambush: the field may be minutes away
+        what = "along the route (waiting)";
     } else {
         if (dc.gone < 0) dc.gone = tick;
         if (tick - dc.gone < (int)(g_cfg.respawnDelayS * 64)) return 0;
@@ -745,7 +786,7 @@ int Director(int A) {
     g_spawnRec[1] = slice;
     g_spawnRec[4] = dc.ambush ? 0 : 1;                          // parked (state 3) / patrol (state 2, right lane)
     dc.spawns++;
-    dc.holdS = 0.0f;
+    dc.holdS = routeHold;
     dc.placed = false;
     dc.since = tick;
     dc.gone = -1;
@@ -765,7 +806,7 @@ void __cdecl H_SpawnPlace(int car, int slice, int dir, int dir2, int moving) {
     GOrig(kSpawnPlace, car, slice, dir, dir2, moving);
     __try {
         const int idx = Rd<int>(car, 0x520);
-        if (idx >= 0 && idx < 16 && g_dir[idx].car == car && g_dir[idx].since == *(const int*)(uintptr_t)kSimTick)
+        if (idx >= 0 && idx < CARS_MAX && g_dir[idx].car == car && g_dir[idx].since == *(const int*)(uintptr_t)kSimTick)
             Wr<int>(car, 0xED4, car);                           // spawned by the director just now
     }
     __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -801,7 +842,7 @@ bool AmbushHold(const Slices& sl, int C, int idx, int tick) {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     float nearest = 1e9f;
     const float* pc = (const float*)(uintptr_t)(C + 0x330);
-    for (int i = 0; i < n && i < 16 && !release; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX && !release; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float* pr = (const float*)(uintptr_t)(R + 0x330);
@@ -837,7 +878,7 @@ bool AmbushHold(const Slices& sl, int C, int idx, int tick) {
 // every cop drives at it for pounce_s. True while that lasts.
 bool Pounce(int T, int tick) {
     const int ti = Rd<int>(T, 0x520);
-    if (ti < 0 || ti >= 16) return false;
+    if (ti < 0 || ti >= CARS_MAX) return false;
     TSpeed& h = g_tspeed[ti];
     if (h.car != T) { h = TSpeed(); h.car = T; }
     const float* vv = (const float*)(uintptr_t)(T + 0x33C);
@@ -866,9 +907,9 @@ bool Pounce(int T, int tick) {
 // ranked by how far ahead of T they are. A blocker / side cop keeps its role
 // unless another cop is clearly further ahead.
 int RoleOf(const Slices& sl, int idx, int T, int tdir, int tick, int& n) {
-    struct M { int i; float key; } m[16];
+    struct M { int i; float key; } m[CARS_MAX];
     n = 0;
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < CARS_MAX; ++i) {
         const CopState& o = g_cops[i];
         if (!o.car || o.target != T || tick - o.lastTick > 32 || o.roadblock) continue;
         float key = AlongDelta(sl, o.car, T) * (float)tdir;
@@ -891,7 +932,7 @@ int RoleOf(const Slices& sl, int idx, int T, int tdir, int tick, int& n) {
 float FastestRacer() {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     float best = 0.0f;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float* v = (const float*)(uintptr_t)(R + 0x33C);
@@ -913,7 +954,7 @@ void BackTarget(const Slices& sl, CopState& cs, int C, int rd, int tick) {
     cs.backGap = 1e9f;
     const int n = *(const int*)(uintptr_t)kPerpCount;
     const int s = Rd<int16_t>(C, 8);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float d = RouteBehind(sl, s, rd, Rd<int16_t>(R, 8), cs.backGap < 1e8f ? cs.backGap : 20000.0f);
@@ -937,7 +978,7 @@ bool LagDrive(const Slices& sl, CopState& cs, int C, int idx, int tick, float to
     bool allBehind = true;                      // every racer clearly behind the cop on the same road
     bool coming = false;                        // a racer within ambush_turn_m behind the cop (heading for it)
     const float* pc = (const float*)(uintptr_t)(C + 0x330);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float* pr = (const float*)(uintptr_t)(R + 0x330);
@@ -1078,8 +1119,8 @@ void DriveAt(const Slices& sl, int C, int dir, float v, float lat, float look, f
 
 const char* const kEncName[] = { "-", "roadblock", "rolling block", "head-on" };
 unsigned g_encLogs = 0;
-int g_crashUntil[16];        // tick an AI racer's encounter crash ends (+42C cleared then)
-int g_crashCar[16];
+int g_crashUntil[CARS_MAX];        // tick an AI racer's encounter crash ends (+42C cleared then)
+int g_crashCar[CARS_MAX];
 unsigned g_aiCrashes = 0;
 
 // A cop ahead of its target on a circuit prepares a meeting (user 2026-10-16). True while it
@@ -1091,7 +1132,7 @@ bool Encounter(const Slices& sl, CopState& cs, int C, int idx, int T, int tick, 
     if (cs.enc) {                                        // keep the target it set up for
         bool known = false;
         const int np = *(const int*)(uintptr_t)kPerpCount;
-        for (int i = 0; i < np && i < 16 && !known; ++i) known = *(const int*)(uintptr_t)(kPerps + 4 * i) == cs.encTarget;
+        for (int i = 0; i < np && i < CARS_MAX && !known; ++i) known = *(const int*)(uintptr_t)(kPerps + 4 * i) == cs.encTarget;
         if (known && Rd<int>(cs.encTarget, 0xB50) == 0) T = cs.encTarget;
         else cs.enc = 0;
     }
@@ -1130,7 +1171,7 @@ bool Encounter(const Slices& sl, CopState& cs, int C, int idx, int T, int tick, 
     else if (tick - cs.encSince > (int)((cs.enc == 1 ? g_cfg.rbHoldS + 20.0f : 30.0f) * 64)) why = "timeout";
     // an AI racer that runs into the encounter car fast is wrecked for a moment (a real-physics car would be)
     if (why && why[0] == 'c' && g_cfg.aiCrashKmh > 0.0f && vt * 3.6f > g_cfg.aiCrashKmh &&
-        !(Rd<uint32_t>(T, 0x52C) & 4) && Rd<int>(T, 0xDAC) == 0 && tIdx >= 0 && tIdx < 16) {
+        !(Rd<uint32_t>(T, 0x52C) & 4) && Rd<int>(T, 0xDAC) == 0 && tIdx >= 0 && tIdx < CARS_MAX) {
         Wr<int>(T, 0x42C, 1);
         g_crashCar[tIdx] = T;
         g_crashUntil[tIdx] = tick + (int)(g_cfg.aiCrashS * 64);
@@ -1215,7 +1256,7 @@ int AttendTarget(int C) {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     int best = 0;
     float bd = g_cfg.attendM;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         PursuitState ps;
@@ -1233,7 +1274,7 @@ void Govern(int S) {
     if (!C || !T || C == T) return;
     if (const int held = AttendTarget(C)) T = held;     // stay with a racer being pulled over
     const int idx = Rd<int>(C, 0x520);
-    if (idx < 0 || idx >= 16) return;
+    if (idx < 0 || idx >= CARS_MAX) return;
     const int A = *(const int*)(uintptr_t)(kAiObjects + 4 * idx);
     const int slot = A ? Rd<int>(A, 0x60) : 0;
     const int tick = *(const int*)(uintptr_t)kSimTick;
@@ -1619,7 +1660,7 @@ void Govern(int S) {
     if (cs.baseGrip > 0.0f) Wr<float>(C, 0x1084, cs.baseGrip * grip);
     aLat *= grip;
     const int tIdx = Rd<int>(T, 0x520);
-    const Trail* trail = (tIdx >= 0 && tIdx < 16 && g_trails[tIdx].car == T) ? &g_trails[tIdx] : nullptr;
+    const Trail* trail = (tIdx >= 0 && tIdx < CARS_MAX && g_trails[tIdx].car == T) ? &g_trails[tIdx] : nullptr;
     const float slack = g_cfg.trailSlack + Clamp(gap * g_cfg.trailSlackPerM, 0.0f, g_cfg.trailSlackMax);
     const float cap = CornerCap(sl, Rd<int16_t>(C, 8), dir, aLat, g_cfg.brakeDecel, g_cfg.lookaheadM,
                                 trail, tick, slack);
@@ -1706,7 +1747,7 @@ void __cdecl H_Planner(int car) {
     __try {
         if (!(Rd<uint32_t>(car, 0x52C) & 0x20)) return;
         const int idx = Rd<int>(car, 0x520);
-        if (idx < 0 || idx >= 16 || !g_cops[idx].real) return;
+        if (idx < 0 || idx >= CARS_MAX || !g_cops[idx].real) return;
         const float cap = g_cops[idx].setpoint;
         const float eb8 = Rd<float>(car, 0xEB8);
         if (eb8 > cap) Wr<float>(car, 0xEB8, cap);
@@ -1740,7 +1781,7 @@ namespace {
 // no racer within lag_m drives to meet the field: on a circuit backwards along
 // the track towards the racers, on a sprint fast towards the leader (or back
 // towards the racers when they are all behind it).
-int g_silent[16];
+int g_silent[CARS_MAX];
 unsigned g_silentLogs = 0;
 
 void SilentHunt(const Slices& sl, int C, int idx, int tick) {
@@ -1749,7 +1790,7 @@ void SilentHunt(const Slices& sl, int C, int idx, int tick) {
     float nearest = 1e9f;
     bool allBehind = true;
     const float* pc = (const float*)(uintptr_t)(C + 0x330);
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float* pr = (const float*)(uintptr_t)(R + 0x330);
@@ -1768,7 +1809,7 @@ void SilentHunt(const Slices& sl, int C, int idx, int tick) {
     int leader = 0;
     if (!sl.ring) {
         float best = -1e30f;
-        for (int i = 0; i < n && i < 16; ++i) {
+        for (int i = 0; i < n && i < CARS_MAX; ++i) {
             const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
             if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
             const float d = Rd<float>(R, 0xAF8);
@@ -1849,7 +1890,7 @@ void Patrol(const Slices& sl, int C, int idx, int tick, bool quiet) {
     const int s = Rd<int16_t>(C, 8);
     const int rd = RaceDirAt(sl, s);
     int& mode = g_silent[idx];
-    static int lastLog[16];
+    static int lastLog[CARS_MAX];
     if (!quiet && mode != 5 && g_cfg.log && (tick < lastLog[idx] || tick - lastLog[idx] > 10 * 64) && ++g_silentLogs <= 60) {
         lastLog[idx] = tick;
         Log("PUR13 cop car %d (no pursuit) patrols the lap at %.0f km/h, tick %d", idx, (double)g_cfg.patrolKmh, tick);
@@ -1888,7 +1929,7 @@ bool LeaderPassed(const Slices& sl, int C) {
     const int n = *(const int*)(uintptr_t)kPerpCount;
     int leader = 0;
     float best = -1e30f;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
         if (!R || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;
         const float d = Rd<float>(R, 0xAF8);
@@ -1904,8 +1945,8 @@ bool LeaderPassed(const Slices& sl, int C) {
 // 5 s is stuck (after a crash, against a wall): the game's own respawn puts it
 // back on the road at its slice (user's rule for the bots, applied to cops).
 struct CopStuck { int car = 0; float pos[3] = {}; int since = 0; int resetTick = -1000000; float resetPos[3] = {}; };
-CopStuck g_copStuck[16];
-int g_idleWreck[16];          // the wreck flag outside a chase: first tick seen + 1
+CopStuck g_copStuck[CARS_MAX];
+int g_idleWreck[CARS_MAX];          // the wreck flag outside a chase: first tick seen + 1
 unsigned g_idleWrecks = 0;
 unsigned g_copResets = 0, g_copMoves = 0;
 
@@ -1922,7 +1963,7 @@ bool MoveStuckCop(int C, int idx, int tick) {
     const int nCars = *(const int*)(uintptr_t)kCarCountA;
     auto nearest = [&](const float* q, bool racersOnly) {
         float d = 1e9f;
-        for (int i = 0; i < nCars && i < 16; ++i) {
+        for (int i = 0; i < nCars && i < CARS_MAX; ++i) {
             const int c = *(const int*)(uintptr_t)(kCarTable + 4 * i);
             if (!c || c == C || (racersOnly && (Rd<uint32_t>(c, 0x52C) & 0x20))) continue;
             const float* o = (const float*)(uintptr_t)(c + 0x330);
@@ -2049,7 +2090,7 @@ void SwapTick(const Slices& sl, int tick) {
     const int pi = *(const int*)(uintptr_t)kPlayerPerp;
     int player = 0;
     const int nCars = *(const int*)(uintptr_t)kCarCountA;
-    for (int i = 0; i < nCars && i < 16 && !player; ++i) {
+    for (int i = 0; i < nCars && i < CARS_MAX && !player; ++i) {
         const int c = *(const int*)(uintptr_t)(kCarTable + 4 * i);
         if (c && (Rd<uint32_t>(c, 0x52C) & 4)) player = c;            // the human's car
     }
@@ -2059,7 +2100,7 @@ void SwapTick(const Slices& sl, int tick) {
     // the next active AI cop after the last one taken
     const int n = *(const int*)(uintptr_t)kCopCount;
     int C = 0;
-    for (int k = 0; k < n && k < 16 && !C; ++k) {
+    for (int k = 0; k < n && k < CARS_MAX && !C; ++k) {
         const int j = (g_swapNext + k) % (n > 0 ? n : 1);
         const int cop = *(const int*)(uintptr_t)(kCopList + 4 * j);
         if (cop && cop != player && Rd<uint8_t>(cop, 0x7F) && !(Rd<uint32_t>(cop, 0x52C) & 4)) { C = cop; g_swapNext = j + 1; }
@@ -2112,7 +2153,7 @@ void PursuitRaceTick() {
     }
     {
         const int nc = *(const int*)(uintptr_t)kCarCountA;
-        for (int i = 0; i < nc && i < 16; ++i) {
+        for (int i = 0; i < nc && i < CARS_MAX; ++i) {
             const int c = *(const int*)(uintptr_t)(kCarTable + 4 * i);
             if (c && (Rd<uint32_t>(c, 0x52C) & 4)) { WheelRatioTick(c); break; }
         }
@@ -2125,11 +2166,11 @@ void PursuitRaceTick() {
         for (DirCop& d : g_dir) d = DirCop();
         for (int& m : g_silent) m = 0;
         g_dirRace = tick;
-        g_dirGrid = g_dirAhead = 0;
+        g_dirGrid = g_dirAhead = g_dirRoute = 0;
         g_dirAheadSlice = -1;
         g_dirUsedN = 0;
         g_rbAnnounced = -100000;
-        for (int k = 0; k < 16; ++k) { g_crashCar[k] = 0; g_fullRate[k] = false; }
+        for (int k = 0; k < CARS_MAX; ++k) { g_crashCar[k] = 0; g_fullRate[k] = false; }
         FlowReset(0);
         if (g_cfg.log) Log("PUR13 director: new race at tick %d", tick);
     }
@@ -2139,14 +2180,14 @@ void PursuitRaceTick() {
         if (GetSlices(fs)) {
             if (g_flowN != fs.n) FlowReset(fs.n);
             const int np = *(const int*)(uintptr_t)kPerpCount;
-            for (int k = 0; k < np && k < 16; ++k) {
+            for (int k = 0; k < np && k < CARS_MAX; ++k) {
                 const int R = *(const int*)(uintptr_t)(kPerps + 4 * k);
                 if (R && Rd<int>(R, 0xB50) == 0 && !(Rd<uint32_t>(R, 0x52C) & 0x200)) FlowLearn(R);
             }
         }
     }
     // PUR14: an AI racer's encounter crash is over (unless the rules hold it now: pulled over)
-    for (int k = 0; k < 16; ++k) {
+    for (int k = 0; k < CARS_MAX; ++k) {
         const int R = g_crashCar[k];
         if (!R) continue;
         if (Rd<int>(R, 0x520) != k) { g_crashCar[k] = 0; continue; }
@@ -2163,11 +2204,11 @@ void PursuitRaceTick() {
     Slices sl;
     if (!GetSlices(sl)) return;
     const int n = *(const int*)(uintptr_t)kCopCount;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int C = *(const int*)(uintptr_t)(kCopList + 4 * i);
         if (!C || !Rd<uint8_t>(C, 0x7F)) continue;
         const int idx = Rd<int>(C, 0x520);
-        if (idx < 0 || idx >= 16) continue;
+        if (idx < 0 || idx >= CARS_MAX) continue;
         const int A = *(const int*)(uintptr_t)(kAiObjects + 4 * idx);
         if (!A) continue;
         // countdown; then a grid cop waits until the racers in front of it have pulled away 25 m (at most 10 s)
@@ -2175,7 +2216,7 @@ void PursuitRaceTick() {
         if (!hold && g_dir[idx].car == C && g_dir[idx].grid && tick < kGoTick + 10 * 64) {
             const float* pc = (const float*)(uintptr_t)(C + 0x330);
             const int np = *(const int*)(uintptr_t)kPerpCount;
-            for (int k = 0; k < np && k < 16 && !hold; ++k) {
+            for (int k = 0; k < np && k < CARS_MAX && !hold; ++k) {
                 const int R = *(const int*)(uintptr_t)(kPerps + 4 * k);
                 if (!R) continue;
                 const float* pr = (const float*)(uintptr_t)(R + 0x330);
@@ -2247,7 +2288,7 @@ void CopAi_Tick() {
     if (!g_cfg.realPhysics) return;
     // A cop that left the chase (patrol, purgatory) goes back to the puppet.
     const int n = *(const int*)(uintptr_t)kCarCountA;
-    for (int i = 0; i < n && i < 16; ++i) {
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = *(const int*)(uintptr_t)(kCarTable + 4 * i);
         if (!car || !(Rd<uint32_t>(car, 0x52C) & 0x20) || !g_cops[i].real) continue;
         const int A = *(const int*)(uintptr_t)(kAiObjects + 4 * i);
