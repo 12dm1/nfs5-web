@@ -52,6 +52,10 @@ def main():
         src = os.path.join(a.pc, s)
         if os.path.exists(src): put(src, a.out, t); n += 1; size += os.path.getsize(src)
         else: print('missing', s)
+    # PARTS1: the parts shop and car setup pages with the car preview (made from the install's stock layouts)
+    import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import parts_layouts
+    n += len(parts_layouts.build(a.pc, a.out))
     print(f'{len(keys)} tracks, {n} files, {size / 1e6:.0f} MB -> {a.out}')
     print(' '.join(keys))
 

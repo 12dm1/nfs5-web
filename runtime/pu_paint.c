@@ -496,9 +496,11 @@ int pu_head_boxes(float *out, int max){
     return k;
 }
 
+void pu_rims_page(void); void pu_rims_blit(CPU *c);      /* PARTS1: another car's rim (runtime/pu_rims.c) */
 /* 00443F60, the page builder: thiscall(file, page, fmt) ret 0C */
 void sub_00443f60(CPU *restrict c){
     const int outer = g_file;
+    pu_rims_page();
     g_serial++;
     g_file = (int)MR32(c->esp + 4);
     if (glass_log_on()) fprintf(stderr, "[glass] builder: file %d page %08x fmt %x" "\n", g_file, MR32(c->esp + 8), MR32(c->esp + 12));
@@ -509,6 +511,7 @@ void sub_00443f60(CPU *restrict c){
 /* 00444130, the tinting blit: cdecl(page, image, tint, fmt, bands, x, y) */
 void sub_00444130(CPU *restrict c){
     uint32_t a[7];
+    pu_rims_blit(c);
     for (int i = 0; i < 7; i++) a[i] = MR32(c->esp + 4 + 4u * (uint32_t)i);
     sub_00444130_orig(c);
     /* the glass pages: tpage5 "glass", tpage6 "intglass" (global, the tinted side windows). In the menus (4444 pages, 115C) file 3
