@@ -511,6 +511,45 @@ static void fe_tick(CPU *c){
 }
 
 
+/* LAMP-NET test, NETTEST_LIGHTS=1: horn, lights and turn signals between the players of a network race.  The creator
+ * presses them in its own input packet 005E99DC (byte 0: bit 1 horn, bits 3..7 the event; _mod GP1-race-input-path.md):
+ * horn held 4..6 s of race time, then the events 13 lights (8 s), 10 left signal (11 s), 12 hazards (14 s), 13 lights
+ * again (17 s).  A joiner: horn 19..20 s, 12 hazards (20 s), 15 high beams (22 s), 12 hazards off (24 s).  Every game
+ * logs each racer's horn byte (+D86) and lamp bits (+D87) whenever they change (pu_net.c LAMP-NET). */
+static void lamps_test(uint32_t tick, int own){
+    static int on = -1; static uint32_t last; static uint8_t seen[16][2]; static int fired;
+    if (on < 0){ const char *e = getenv("NETTEST_LIGHTS"); on = e ? atoi(e) : 0; }
+    if (!on) return;
+    if (tick < last){ fired = 0; memset(seen, 0, sizeof seen); }
+    last = tick;
+    {   /* times in sim ticks (64 a second); NETTEST_LIGHTS=2: every game's headlights and hazards at once, on the grid
+         * (a picture of the other's car: online_test --shot) */
+        static const struct { uint32_t t; uint8_t ev; } host[] = { {8 * 64, 13}, {11 * 64, 10}, {14 * 64, 12}, {17 * 64, 13} },
+                                                        join[] = { {20 * 64, 12}, {22 * 64, 15}, {24 * 64, 12} },
+                                                        grid[] = { {32, 13}, {48, 12} };
+        const int creator = g_role == 1, n_ev = on == 2 ? 2 : creator ? 4 : 3;
+        const uint32_t h0 = on == 2 ? 0u : creator ? 4u : 19u, h1 = on == 2 ? 0u : creator ? 6u : 20u;
+        uint8_t *pk = g_mem + 0x005E99DCu;
+        if (tick >= h0 * 64u && tick < h1 * 64u) pk[0] |= 2;
+        const int f = fired < n_ev ? fired : 0;
+        const uint32_t s = on == 2 ? grid[f].t : creator ? host[f].t : join[f].t;
+        const uint8_t ev = on == 2 ? grid[f].ev : creator ? host[f].ev : join[f].ev;
+        if (fired < n_ev && tick >= s && (pk[0] >> 3) == 0){
+            pk[0] = (uint8_t)((pk[0] & 7) | (ev << 3));
+            LOG("lamps: event %u pressed at tick %u", ev, tick); fired++;
+        }
+    }
+    const int n = (int)MR32(0x005E8AE8u);
+    for (int i = 0; i < n && i < 16; i++){
+        const uint32_t k = MR32(CARS_L_RACER + 4u * (uint32_t)i); if (!k) continue;
+        const uint8_t h = MR8(k + 0xD86u), l = MR8(k + 0xD87u);
+        if (h != seen[i][0] || l != seen[i][1]){
+            seen[i][0] = h; seen[i][1] = l;
+            LOG("lamps: tick %u car %d%s horn %u lamps %02x", tick, i, i == own ? " (own)" : "", h, l);
+        }
+    }
+}
+
 /* A network race never ends by itself (00417010 skips the "everyone finished" end for game type 3): every player
  * leaves through the race menu, and the creator's results (tournaments) hold only the cars that finished before it
  * left.  So in a network race (006573E8 == 3) the runtime leaves for the player once every car has finished, or 30 s
@@ -558,6 +597,7 @@ void nettest_race(CPU *c){
     if (left || pi < 0 || pi > 15) return;
     const uint32_t car = MR32(CARS_L_RACER + 4u * (uint32_t)pi);
     if (!car) return;
+    lamps_test(tick, pi);
     const int b50 = (int)MR32(car + 0xB50u);
     if (!b50){ finished_at = 0; return; }
     if (!finished_at){ finished_at = tick ? tick : 1; LOG("local car finished (state %d) at tick %u", b50, tick); return; }
