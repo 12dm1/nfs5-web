@@ -7,6 +7,12 @@
 </p>
 
 <p align="center">
+  <a href="https://www.youtube.com/watch?v=sbHulbCC7gE"><img src="docs/screens/video.jpg" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser" width="100%"></a>
+  <br>
+  <sub>&#9654; Video on YouTube</sub>
+</p>
+
+<p align="center">
   <a href="https://nfs5-reforged.duckdns.org/"><img src="docs/screens/race-train.jpg" alt="A race on a converted High Stakes track" width="100%"></a>
 </p>
 

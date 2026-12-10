@@ -209,3 +209,11 @@
 0040711B  108B5E00      008C5E00
 0040719E  B88A5E00      FC8B5E00
 004071B5  108B5E00      008C5E00
+# TEX1 (user 2026-12-09): the HUD lost its dial faces and damage outline, then 110x "TEXTURE_converttype ... ($00)" message boxes,
+# in a race with 15 opponents and heavy traffic (31 cars, Autobahn: eden4/eden5 traffic). The game's texture memory is one 24 MB
+# VirtualAlloc with its own heap (00553FC0 from 004677E0 at start and 00467F45 at a race's load, allocs 00554B20/00554B90); the cars' textures filled it and the HUD
+# files, loaded last, got no room. 48 MB
+004679DB  00008001    00000003          #   push 1800000h -> 3000000h: the size given to 00553FC0
+004679EA  00008001    00000003          #   the same size in its "Increased texture allocation passed [%d]" line
+00467F46  00008001    00000003          #   004677E0's twin at 00467F45 (it makes the pool again when a race loads): the same
+00467F55  00008001    00000003          #   and its log line

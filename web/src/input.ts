@@ -476,18 +476,41 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     // the browser's own keys stay with the browser
     if (e.ctrlKey && (e.code === 'KeyR' || e.code === 'KeyW' || e.code === 'KeyT' || e.code === 'KeyN' || e.code === 'KeyL')) return;
     e.preventDefault();
+    if (e.isTrusted) syncModifiers(e);
     if (padkb?.key(e.code, down)) return;
     if (focusKey(e, down)) {
       // a key the game saw go down (it opened the page the focus layer now has) also goes up there, or its next press is no press
-      if (!down && dik[k[0]]) gameKey(e, false);
+      if (!down && gameDown.has(e.code)) gameKey(e, false);
       return;
     }
     gameKey(e, down);
+  };
+  // KB3: the keys the game saw go down and not yet up. The game keeps its own table of held keys from WM_KEYDOWN / WM_KEYUP
+  // (0053B450 / 0053B6B0 -> 005DE028), and the race's bindings (00411C20) read nothing while it says Shift, Ctrl or Alt is held;
+  // the menus' key translation (00560080) takes another table while DirectInput says so. A key-up the page never gets (Alt+Tab,
+  // Ctrl+T / L, Win+Shift+S, a layout switch: the browser or the system takes it) left the whole keyboard dead until that
+  // modifier was pressed again. So the page lets go of everything when it loses the focus, and a modifier the browser no longer
+  // reports as held goes up before the next key.
+  const gameDown = new Set<string>();
+  const releaseGameKeys = () => {
+    for (const code of [...gameDown])
+      gameKey({ code, key: '', altKey: false, ctrlKey: false, shiftKey: false, repeat: false, preventDefault() { } } as unknown as KeyboardEvent, false);
+    for (let i = 0; i < 256; i++) { if (dik[i]) { keyEvent(i, false); dik[i] = 0; } vk[i] = 0; }
+  };
+  const MODIFIERS: [string, (e: KeyboardEvent) => boolean][] = [
+    ['ShiftLeft', e => e.shiftKey], ['ShiftRight', e => e.shiftKey], ['ControlLeft', e => e.ctrlKey], ['ControlRight', e => e.ctrlKey],
+    ['AltLeft', e => e.altKey], ['AltRight', e => e.altKey],
+  ];
+  const syncModifiers = (e: KeyboardEvent) => {
+    for (const [code, held] of MODIFIERS)
+      if (code !== e.code && gameDown.has(code) && !held(e))
+        gameKey({ code, key: '', altKey: false, ctrlKey: false, shiftKey: false, repeat: false, preventDefault() { } } as unknown as KeyboardEvent, false);
   };
   /** the key to the game: DirectInput (buffered + state) and the window's messages */
   const gameKey = (e: KeyboardEvent, down: boolean) => {
     const k = K[e.code];
     if (!k) return;
+    if (down) gameDown.add(e.code); else gameDown.delete(e.code);
     const [sc, v] = k;
     const ext = (sc & 0x80) !== 0, scan = sc & 0x7F;
     const alt = e.altKey && e.code !== 'AltLeft' && e.code !== 'AltRight';
@@ -532,10 +555,8 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   padkb = createPadKeyboard({ char: c => typeChar(c, gameTap), key: code => gameTap(code, '') }, () => { editing = false; });
   window.addEventListener('keydown', e => key(e, true));
   window.addEventListener('keyup', e => key(e, false));
-  window.addEventListener('blur', () => {
-    clearFocus();
-    for (let i = 0; i < 256; i++) { if (dik[i]) { keyEvent(i, false); dik[i] = 0; } vk[i] = 0; }
-  });
+  window.addEventListener('blur', () => { clearFocus(); releaseGameKeys(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) releaseGameKeys(); });
   const pos = (e: MouseEvent) => {
     const r = el.getBoundingClientRect();
     const x = Math.max(0, Math.min(65535, Math.floor((e.clientX - r.left) / r.width * 65536)));
