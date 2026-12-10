@@ -31,6 +31,18 @@
   #note.warn { color: var(--yellow); }
   #src { color: var(--dim); font-size: 13px; text-decoration: none; border-bottom: 1px solid #3a3a3c; }
   #src:hover, #src:focus-visible { color: var(--yellow); border-color: var(--yellow); outline: none; }
+  /* the trailer: its YouTube thumbnail (docs/screens/video.jpg) with a play button; the video opens on YouTube (the page's CSP and
+     COEP keep other sites' frames out) */
+  #video { width: 100%; max-width: 860px; }
+  #video a { position: relative; display: block; border-radius: 4px; overflow: hidden; background: #141416; outline-offset: 2px; }
+  #video img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; transition: transform .2s; }
+  #video .pl { position: absolute; left: 50%; top: 50%; width: 84px; height: 58px; margin: -29px 0 0 -42px; border-radius: 14px; background: rgba(200, 16, 46, .92);
+               box-shadow: 0 2px 12px rgba(0, 0, 0, .5); transition: background .12s, transform .12s; }
+  #video .pl::after { content: ""; position: absolute; left: 34px; top: 17px; border-style: solid; border-width: 12px 0 12px 21px; border-color: transparent transparent transparent #fff; }
+  #video a:hover img, #video a:focus-visible img { transform: scale(1.02); }
+  #video a:hover .pl, #video a:focus-visible .pl { background: var(--yellow); transform: scale(1.06); }
+  #video a:hover .pl::after, #video a:focus-visible .pl::after { border-left-color: #111; }
+  #video a:focus-visible { outline: 2px solid var(--yellow); }
   /* screenshots: the README's (docs/screens), 960 px copies on the page, the full size on a click */
   #shots { width: 100%; max-width: 860px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #shots a { display: block; border-radius: 4px; overflow: hidden; background: #141416; outline-offset: 2px; }
@@ -109,6 +121,9 @@
   <a id="play" href="/game">PLAY</a>
   <div id="acct" aria-live="polite"></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
+  <section id="video" aria-label="Video">
+    <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>
+  </section>
   <section id="shots" aria-label="Screenshots">
     <a href="/screens/full/race-train.jpg" target="_blank" rel="noopener"><img src="/screens/race-train.jpg" width="960" height="506" alt="A race past a train on a High Stakes track"></a>
     <a class="wide" href="/screens/full/hot-pursuit.jpg" target="_blank" rel="noopener"><img src="/screens/hot-pursuit.jpg" width="960" height="473" loading="lazy" alt="Hot Pursuit at night: a police Porsche blocks the road"></a>
