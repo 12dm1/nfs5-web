@@ -81,6 +81,7 @@ Status: **done** = in the build and checked by a script, **next** = the order be
 |---|---|---|
 | IP race in the runtime (WEB2n) | done (native) | browser: WebSocket relay |
 | N1 entry server, race modes, host bots, net pursuit (`net_redirect`, `race_modes`, `net_host_bots`) | later | step 4, the nfsu2-web virtual LAN (docs/PLAN.md); no net pursuit |
+| Lamps of the other players' cars online (LAMP-NET) | done | user 2026-12-10: headlights (L), high beams, turn signals and hazards reach the other players (the horn (H) already did); the lamp bits ride in the BE car state, `runtime/pu_net.c`; docs/tasks/LAMP-NET-online-lamps.md; test `online_test --env ...,NETTEST_LIGHTS=1` |
 | Accounts and cloud saves (browser only, CLOUD1) | done | login + password on the PLAY page, SaveData synced before the game and after every save, the newer wins with backups, login = online name; web/cloud, web/src/cloud, docs/tasks/CLOUD1-cloud-saves.md (with the security review) |
 
 ## Not needed in the browser

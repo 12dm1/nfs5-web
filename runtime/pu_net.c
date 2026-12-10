@@ -41,10 +41,39 @@ static void note_fed(uint32_t car){
     for (uint32_t i = 0; i < CARS_MAX; i++) if (MR32(CARS + 4 * i) == car){ g_fed[i] = MR32(SIMTICK); return; }
 }
 
+/* LAMP-NET (user 2026-12-10): headlights, turn signals and hazards of the other players' cars.  The car state packet
+ * (004A0110) carries the car's raw input byte (car+D8A: bit 0 handbrake, bit 1 horn, bits 3..7 the event of that input
+ * frame) and a remote car (car+DAC) takes only the handbrake and the horn from it (004991E0 via car+3B), so the horn
+ * reaches the others but a lamp switch, an event of one input frame, never does.  So every BE car state this game
+ * sends carries the car's lamp bits (car+D87 & 1F: 03 headlights, 04, 08 / 10 the turn signals, both = hazards) in
+ * bits 3..7 of that byte with bit 2 as the mark, and a received one with the mark sets them on the remote car; the
+ * renderer (00439360) draws every car's lamps from car+D87.  Packets of the PC game (no mark) stay as they were. */
+#define LAMP_BITS 0x1Fu
+#define LAMP_MARK 0x04u
+static void lamps_put(uint32_t state, uint32_t car){                 /* state = the car state (packet + 4) */
+    if (!car) return;
+    MR8(state + 3) = (uint8_t)((MR8(state + 3) & 3u) | LAMP_MARK | ((MR8(car + 0xD87) & LAMP_BITS) << 3));
+}
+static void lamps_take(uint32_t car, uint8_t b){
+    if (!(b & LAMP_MARK)) return;
+    const uint8_t was = MR8(car + 0xD87), want = (uint8_t)((was & ~LAMP_BITS) | (b >> 3));
+    if (want == was) return;
+    /* the blinker phases as the switch events set them (004991E0 cases 10..12) */
+    if ((want & 0x08) && !(was & 0x08)) MR8(car + 0x1230) |= 0x80;
+    if ((want & 0x10) && !(was & 0x10)) MR8(car + 0x1232) |= 0x80;
+    if (!(want & 0x08)) MR16(car + 0x1230) = 0;
+    if (!(want & 0x10)) MR16(car + 0x1232) = 0;
+    MR8(car + 0xD87) = want;
+}
+
 /* 0055D4D0(link, buf, len): send on a link, unreliable, cdecl */
 void sub_0055d4d0(CPU *restrict c){
     const uint32_t link = MR32(c->esp + 4), buf = MR32(c->esp + 8), len = MR32(c->esp + 12);
-    if (!g_in_send && len == 0x28 && buf && MR8(buf) == 0xBE) pur_net_flags(c, buf);   /* PUR-W: a player cop's siren */
+    if (!g_in_send && len == 0x28 && buf && MR8(buf) == 0xBE){
+        pur_net_flags(c, buf);                                   /* PUR-W: a player cop's siren */
+        const uint32_t k = MR32(COMMS), mine = MR32(MYCAR);      /* LAMP-NET: the own car's lamps */
+        if (k && MR8(buf + 1) == (uint8_t)MR32(k + 0xDC) && mine < CARS_MAX) lamps_put(buf + 4, MR32(CARS + 4u * mine));
+    }
     sub_0055d4d0_orig(c);
     if (g_in_send || len != 0x28 || !buf || MR8(buf) != 0xBE) return;
     pur_net_send(c, link);                                       /* PUR-W: the creator's cops in an online hot pursuit */
@@ -70,6 +99,7 @@ void sub_0055d4d0(CPU *restrict c){
         memset(g_mem + g_pkt, 0, 0x28);
         MR8(g_pkt) = 0xBE; MR8(g_pkt + 1) = (uint8_t)slot;
         { const uint32_t a[2] = { g_pkt + 4, car }; call_guest(c, BUILD_CAR_STATE, 2, a); }
+        lamps_put(g_pkt + 4, car);                               /* LAMP-NET: a bot's lamps (night races) */
         { const uint32_t a[3] = { link, g_pkt, 0x28 }; call_guest(c, SEND, 3, a); }
         if ((g_packets++ & 1023) == 0) fprintf(stderr, "[bots] %u car state packets sent (slot %d)\n", g_packets, slot);
     }
@@ -82,9 +112,12 @@ void sub_0055d4d0(CPU *restrict c){
 void sub_004a0df0(CPU *restrict c){
     const uint32_t car = MR32(c->esp + 4);
     if (!car){ POP32(c->eip); return; }
+    const uint32_t pkt = MR32(c->esp + 8);
     note_fed(car);
     pur_net_fed(c, car);                                         /* PUR-W: a host bot on a client: remote */
     sub_004a0df0_orig(c);
+    /* LAMP-NET: the lamps of a remote car, from a packet the stock code took (not an older one) */
+    if (pkt && MR32(0x00657404u) && MR32(car + 0xDAC) && MR32(car + 0x3C) == MR32(pkt + 4)) lamps_take(car, MR8(pkt + 3));
 }
 
 /* ---- the server's car per slot ---- */

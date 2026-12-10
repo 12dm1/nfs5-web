@@ -32,6 +32,7 @@ for (let i = 0; i < PLAYERS; i++) {
   const page = await ctx.newPage();
   page.on('pageerror', e => console.log(`[${tag} pageerror] ${e.message}`));
   page.on('console', m => { if (m.type() === 'error') console.log(`[${tag} console] ${m.text()}`); });
+  page.on('response', r => { if (r.status() >= 400) console.log(`[${tag} http ${r.status()}] ${decodeURIComponent(new URL(r.url()).pathname)}`); });
   const url = `http://127.0.0.1:${PORT}/?log=1&tag=${tag}&env=${encodeURIComponent(env)}&seed=${encodeURIComponent(SEED)}${LAN ? '&lan=' + encodeURIComponent(LAN) : ''}`;
   await page.goto(url);
   games.push({ tag, page });
