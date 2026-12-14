@@ -26,22 +26,35 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
   const set = (off: number, v: number) => Atomics.store(u32, w(off), v >>> 0);
   const txSlots = get(H.txSlots), rxSlots = get(H.rxSlots), txOff = get(H.txOff), rxOff = get(H.rxOff);
   const stats: LanStats = { sent: 0, received: 0, state: 'connecting', vip: '' };
+  // LAN-RECON: one socket at most, and one way back after a close: the retry timer. (Before, the pump below
+  // reconnected at once whatever the backoff, and every failed attempt also left a timer that later opened another
+  // socket over the open one. On a network that failed a few attempts the orphans, kept alive by the browser's
+  // answers to the server's pings, filled the address's 16-socket cap: then 429 about once a second, seen live
+  // 2026-12-10/14. web/tools/lan_reconnect_test.mjs.)
+  const BACKOFF_MIN = 500, BACKOFF_MAX = 15000, STABLE_MS = 10000;
   let ws: WebSocket | null = null;
-  let backoff = 500;
+  let retry: ReturnType<typeof setTimeout> | null = null;
+  let backoff = BACKOFF_MIN;
 
   const ipText = (v: number) => `${v >>> 24}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`;
   function connect() {
+    if (ws || retry) return;
     set(H.pageState, PAGE_CONNECTING);
     const url = server || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lan`;
     const s = ws = new WebSocket(url);
+    let opened = 0;
     s.binaryType = 'arraybuffer';
-    s.onopen = () => { backoff = 500; };
-    s.onmessage = e => receive(new Uint8Array(e.data as ArrayBuffer));
+    s.onopen = () => { opened = performance.now(); };
+    s.onmessage = e => { if (ws === s) receive(new Uint8Array(e.data as ArrayBuffer)); };
     s.onclose = () => {
       if (ws !== s) return;
       ws = null; set(H.pageState, PAGE_OFFLINE); stats.state = 'offline';
-      log(`[lan] switch connection closed, again in ${backoff} ms`);
-      setTimeout(connect, backoff); backoff = Math.min(backoff * 2, 10000);
+      // a connection that lived a while starts the backoff over; a refused one (429) or one dropped at once doubles it
+      if (opened && performance.now() - opened >= STABLE_MS) backoff = BACKOFF_MIN;
+      const wait = Math.round(backoff * (0.75 + Math.random() * 0.5));     // jitter: tabs behind one address spread out
+      log(`[lan] switch connection closed, again in ${wait} ms`);
+      retry = setTimeout(() => { retry = null; if (get(H.want)) connect(); }, wait);
+      backoff = Math.min(backoff * 2, BACKOFF_MAX);
     };
   }
   function receive(b: Uint8Array) {
@@ -92,7 +105,7 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
   // wait for C's tx_bell; also look every 20 ms (an Atomics.waitAsync wake can be late on some browsers)
   async function pump() {
     for (;;) {
-      if (!ws && get(H.want)) connect();
+      if (!ws && !retry && get(H.want)) connect();
       flush();
       const bell = Atomics.load(i32, w(H.txBell));
       const r = Atomics.waitAsync(i32, w(H.txBell), bell, 20);
