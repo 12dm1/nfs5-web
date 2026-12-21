@@ -22,7 +22,9 @@ uint32_t gheap_alloc(int hi, uint32_t n, int zero);
 /* ---- names: FEStrings ids from 0x2000 (NAME_ID_BASE of the converter); display, CAPS, short, SHORT CAPS at +0/+14h/+28h/+3Ch ---- */
 #define NAME_BASE 0x2000u
 #define MAX_NAMES 32
-static uint32_t g_names[MAX_NAMES][4];
+static uint32_t g_names[MAX_NAMES][4], g_name_id[MAX_NAMES];   /* the names file's own ids: the variants of a 21st name
+    from 0x2000 would be the ids of the first names' variants (Aquatica's CAPS = 0x2000 + 0x14), so later ones take ids past
+    them (tools/make_mod_layer.py name_id_free) */
 static int g_nnames = -1;
 static void names_load(void){
     g_nnames = 0;
@@ -35,6 +37,7 @@ static void names_load(void){
         if (line[0] == '#' || !isdigit((unsigned char)line[0])) continue;
         line[strcspn(line, "\r\n")] = 0;
         char *p = strchr(line, '\t');
+        g_name_id[g_nnames] = (uint32_t)strtoul(line, NULL, 10);
         int v = 0;
         while (p && v < 4){
             char *s = p + 1;
@@ -85,9 +88,9 @@ void sub_004e06d0(CPU *restrict c){
       if (id == 12403u || id == 16305u || id == 15404u){ c->eax = t_online; POP32(c->eip); return; }
       if (id == 1006u){ c->eax = t_help; POP32(c->eip); return; } }
     static const uint32_t off[4] = { 0, 0x14, 0x28, 0x3C };
-    for (int v = 0; v < 4; v++){
-        if (id >= NAME_BASE + off[v] && id - (NAME_BASE + off[v]) < (uint32_t)g_nnames){
-            c->eax = g_names[id - (NAME_BASE + off[v])][v];
+    for (int v = 0; v < 4; v++) for (int i = 0; i < g_nnames; i++){
+        if (id == g_name_id[i] + off[v]){
+            c->eax = g_names[i][v];
             static int shown;
             if (shown++ < 3) fprintf(stderr, "[hs] name %#x -> %s\n", id, (const char *)(g_mem + c->eax));
             POP32(c->eip);

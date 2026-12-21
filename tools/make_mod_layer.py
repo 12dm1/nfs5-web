@@ -106,7 +106,7 @@ def add_extra(src, out, display):
     recs = [trk[i:i + TRK_STRIDE] for i in range(0, len(trk), TRK_STRIDE)]
     used = {struct.unpack_from('<I', r, 0)[0] for r in recs}
     dirs = {r[8:28].split(b'\0')[0].decode('latin1').lower() for r in recs}
-    next_name = max(int(l.split('\t')[0]) for l in names if l[:1].isdigit()) + 1
+    taken = {int(l.split('\t')[0]) for l in names if l[:1].isdigit()}
     extra = open(os.path.join(src, 'FEData/Data/nfs5ext.trk'), 'rb').read()
     rows = {int(l.split('\t')[0]): l.split('\t') for l in open(os.path.join(src, 'FEData/Data/nfs5ext.names'),
                                                                 encoding='latin1') if l[:1].isdigit()}
@@ -118,15 +118,27 @@ def add_extra(src, out, display):
         track_id = next(t for t in FREE_TRACK_IDS if t not in used)
         used.add(track_id)
         old_name = struct.unpack_from('<I', r, 4)[0]
+        next_name = name_id_free(taken)
+        taken.add(next_name)
         struct.pack_into('<II', r, 0, track_id, next_name)
         extra_records(r, directory, recs)
         recs.append(bytes(r))
         label = display or rows[old_name][1]
         names.append('%d\t%s\t%s\t%s\t%s' % (next_name, label, label.upper(), label, label.upper()))
         print('extra track %s: track id %d, name id %d, "%s"' % (directory, track_id, next_name, label))
-        next_name += 1
     replace_file(trk_path, b''.join(recs))
     replace_file(names_path, ('\n'.join(names) + '\n').encode('latin1'))
+    return n
+
+NAME_VARIANTS = (0, 0x14, 0x28, 0x3C)   # the game asks for a track name's display, CAPS, short and SHORT CAPS at these offsets
+
+def name_id_free(taken):
+    """the next name id whose four variants are none of the taken names' variants (21 names from 0x2000 would give the
+    21st the id of the first one's CAPS: Nurburgring showed as Aquatica's selected name, 2026-12-21)"""
+    used = {t + o for t in taken for o in NAME_VARIANTS}
+    n = max(taken) + 1
+    while any(n + o in used for o in NAME_VARIANTS):
+        n += 1
     return n
 
 def ncl_fit(crp, ncl, pc=None):
