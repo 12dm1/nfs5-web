@@ -41,6 +41,16 @@ on Web Audio.
 > was checked, is [docs/FEATURES.md](docs/FEATURES.md).
 
 ### Tracks and races
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **Two new tracks: Le Mans and the Nürburgring**, with sand traps, their own AI lines and record times.
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **24 hours mode** (next to Hot Pursuit, and online): a race against the clock, 3, 10 or 24 minutes or 1 hour,
+  through a whole day: sunset, night, dawn mist, morning. The leader when the time runs out wins. On the High Stakes
+  tracks plus Le Mans and the Nürburgring; on point-to-point tracks you race to the end and back.
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **The High Stakes tracks at night** look like their night versions: lit windows, street lamps on all day and night,
+  fireworks over France. Monaco in the 24 hours mode gets a rainy day.
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **Other cars' headlights light the road and your car**, from up to 220 m, each in its own colour (xenon on the 996);
+  a broken lamp goes dark, and lamps stay visible far away and in the mirrors.
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **Respawn ghost**: after a reset (R) a car blinks for 3 seconds and nobody can hit it.
+- ![NEW](https://img.shields.io/badge/-NEW-e10600?style=flat-square) **A wider minimap**, so you see the next corner sooner.
 - **Hot Pursuit**: police chases with roadblocks, sirens, police radio, tickets and arrests, in single player and online.
   You can also drive a police car.
 - **The 19 *Need for Speed: High Stakes* tracks**, converted to Porsche Unleashed, with their official names.

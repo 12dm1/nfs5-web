@@ -32,6 +32,24 @@ const online = createOnline({ dataDir: DATA, carsJson: arg('cars', 'M:/Games/nfs
 // A copy of the game without the menu music (GameData/Music is optional at install time): this folder takes its place.
 const MUSIC = arg('music', path.join(ROOT, 'out/save/gamedata/music'));
 const MOD = arg('mod', path.join(ROOT, 'out/mod'));
+// NOW1 (the /api/now route below)
+const here = new Map();
+const ONLINE_STATUS = arg('online-status', '');
+let onlineCache = { t: 0, v: null };
+async function onlineStatus() {
+  if (Date.now() - onlineCache.t < 10e3) return onlineCache.v;
+  let v = null;
+  try { v = ONLINE_STATUS ? await (await fetch(ONLINE_STATUS, { signal: AbortSignal.timeout(1500) })).json() : online.status(); } catch { v = null; }
+  onlineCache = { t: Date.now(), v };
+  return v;
+}
+async function nowInfo() {
+  const now = Date.now();
+  for (const [k, t] of here) if (now - t > 150e3) here.delete(k);
+  const o = await onlineStatus();
+  return { playing: here.size, online: o ? (o.tabs ?? o.players?.length ?? 0) : null,
+           lastRace: o && o.lastRace ? Math.max(0, Math.round((now - o.lastRace) / 1000)) : null };
+}
 // EA's official add-on cars (928 GTS, 959, 911 GT2, 911 GT3: their files as the packages install them, with the 928
 // package's nfs5.car), a layer over the mod layer; a folder of the player's own, never in git
 const ADDONS = arg('addons', path.join(ROOT, 'out/addon_cars'));
@@ -126,6 +144,24 @@ function handle(req, res) {
   const p = decodeURIComponent(u.pathname);
   if (cloud && p.startsWith('/cloud/')) {
     cloud.handle(req, res, u).catch(e => { console.log(`[cloud] ${e && e.stack || e}`); if (!res.headersSent) { res.writeHead(500); res.end(); } else res.destroy(); });
+    return;
+  }
+  // NOW1: "playing now" on the PLAY page. An open game page says it is here once a minute (a random id, nothing else kept);
+  // /api/now: game pages seen in the last 150 s, pages in online mode and the last online race (the online server's /status:
+  // --online-status on the site, else this server's own)
+  if (p === '/api/here' && req.method === 'POST') {
+    let b = '';
+    req.on('data', d => { if (b.length < 64) b += d; });
+    req.on('end', () => {
+      const id = b.trim();
+      if (/^[a-z0-9]{8,32}$/.test(id) && (here.size < 50000 || here.has(id))) here.set(id, Date.now());
+      res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end();
+    });
+    return;
+  }
+  if (p === '/api/now') {
+    nowInfo().then(v => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); },
+                   () => { res.writeHead(500); res.end(); });
     return;
   }
   // whether this is a development server (the page takes its test parameters, env= save= seed= log= lan=, only from one)

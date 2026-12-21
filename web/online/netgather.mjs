@@ -228,8 +228,8 @@ const BOT_NAMES = ['Hans', 'Klaus', 'Dieter', 'Stefan', 'Jurgen', 'Werner', 'Ral
 let nextBotId = 1;
 const isBot = m => m.bot === true;
 const humans = g => g.members.filter(m => !m.bot);
-function botsWanted(g) { return (g.raceMode === RACE_MODE_PVE || g.raceMode === RACE_MODE_CAREER || g.raceMode === RACE_MODE_PURSUIT) && !g.racing && g.host; }
-// PvE and career tournaments: every free slot; hot pursuit (PC NET2 / web PUR-W): racers up to 3 - every client adds the
+function botsWanted(g) { return (g.raceMode === RACE_MODE_PVE || g.raceMode === RACE_MODE_CAREER || g.raceMode === RACE_MODE_PURSUIT || g.raceMode === RACE_MODE_24H) && !g.racing && g.host; }
+// PvE, career tournaments and 24 hours: every free slot; hot pursuit (PC NET2 / web PUR-W): racers up to 3 - every client adds the
 // same 5 cops at the race build (runtime/pu_pur_net.c) and the creator drives them
 function botsTarget(g) { return g.raceMode === RACE_MODE_PURSUIT ? Math.max(0, 3 - humans(g).length) : MAX_SLOTS - humans(g).length; }
 // The bots drive what the host set up for itself until they pick their own cars.
@@ -389,8 +389,9 @@ function syncBots(g) {
 const RACE_MODE_PVE = 1;
 const RACE_MODE_CAREER = 2;
 const RACE_MODE_PURSUIT = 3;
+const RACE_MODE_24H = 4;         // LM2: the 10-minute endurance with day and night (runtime/pu_lemans.c)
 const SETUP_RACE_MODE = 0x14;
-const RACE_MODES = ['PvP', 'PvE', 'career', 'hot pursuit'];
+const RACE_MODES = ['PvP', 'PvE', 'career', 'hot pursuit', '24 hours'];
 const CHAT_HISTORY = 10;
 const chatHistory = [];                 // { from, fromId, name, text } of lobby "to all" lines
 const cp1251 = new TextDecoder('windows-1251');
@@ -612,6 +613,7 @@ function startRace(g) {
   }, 1000);
   if (g.tournament && !g.tournament.done) for (const m of g.members) g.tournament.enter(m.gameSlot, m.persona, isBot(m));
   for (const m of g.members) m.finishTime = undefined;
+  lastRaceAt = Date.now();
   log(`  game #${g.id}: race start`);
 }
 // Host tick 0048B6B0: the ring advances only after C5 and once every racer
@@ -679,7 +681,7 @@ function gameEntry(g) {             // 0048BAA0: [B4][u24 id][0x4C record], play
   rec.writeUInt32LE(humans(g).length, 0x48);
   // +0x35 (the name field's +21, Comms.Positional at creation) is the MODE column's row: the race mode as it is now
   // (a stored old "positional" value was out of the 3-row table: "THIS IS A BUG")
-  rec[0x35] = g.raceMode >= 0 && g.raceMode <= 3 ? g.raceMode : 0;
+  rec[0x35] = g.raceMode >= 0 && g.raceMode < RACE_MODES.length ? g.raceMode : 0;
   return Buffer.concat([Buffer.from([0xb4]), u24(g.id), rec]);
 }
 
@@ -967,16 +969,19 @@ function drop(key) {
   log(`client ${key} (${c.account}) disconnected`);
   leaveLobby(c); clients.delete(key);
 }
+// NOW1: when an online race last started (ms since 1970, 0 = none since the start; standalone.mjs keeps it on disk)
+let lastRaceAt = 0;
+function setLastRace(t) { if (t > lastRaceAt) lastRaceAt = t; }
 // what a status page shows: who is online, the games and their tournaments
 function status() {
   const players = [...clients.values()].filter(c => c.account).map(c => ({ name: c.persona || c.account, game: c.game ? c.game.id : null }));
   const list = [...games.values()].map(g => ({
-    id: g.id, mode: ['quick', 'quick+bots', 'career', 'pursuit'][g.raceMode] || 'quick', racing: !!g.racing,
+    id: g.id, mode: ['quick', 'quick+bots', 'career', 'pursuit', '24h'][g.raceMode] || 'quick', racing: !!g.racing,
     players: humans(g).map(m => m.persona || m.account), bots: g.members.filter(isBot).length,
     tournament: g.tournament ? { title: g.tournament.def.title, race: g.tournament.race, of: g.tournament.def.races.length,
                                  table: g.tournament.race ? g.tournament.table() : [] } : null,
   }));
-  return { players, games: list, events: EVENTS.length };
+  return { players, games: list, events: EVENTS.length, lastRace: lastRaceAt };
 }
-return { datagram, tick, drop, clients, games, control, events: EVENTS, status };
+return { datagram, tick, drop, clients, games, control, events: EVENTS, status, setLastRace };
 }

@@ -193,6 +193,7 @@ void sub_0059f8f0(CPU *restrict c){
     char path[300] = {0};
     if (gp) for (int i = 0; i < (int)sizeof path - 1 && g_mem[gp + i]; i++) path[i] = (char)g_mem[gp + i];
     sub_0059f8f0_orig(c);
+    { void pu_night_file(const char *path, uint32_t self, int ok); pu_night_file(path, self, (int)(c->eax & 0xFF)); }   /* NIGHT1 (pu_night.c) */
     if (!(c->eax & 0xFF) || !wing_on() || !ends_with(path, "996.crp") || ends_with(path, "f996.crp")) return;
     const uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx, eip = c->eip;
     const uint32_t buf = MR32(self + 4), size = MR32(self + 0xC);

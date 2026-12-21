@@ -254,6 +254,6 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     udp.bind(udpPort, '0.0.0.0', () => log(`PC players: UDP on 0.0.0.0:${udpPort}`));
   }
   log(`online service up, log ${logFile}`);
-  return { upgrade, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status() }), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
+  return { upgrade, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
 }
 export { ipText, ipNum };

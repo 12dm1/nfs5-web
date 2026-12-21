@@ -7,9 +7,11 @@
  * the guest stack (the lifted code pushes the real one) and runs the stock body for any other caller.
  * Wasm only: the C++ side reads game memory through plain pointers (g_mem is 0 there); the native build keeps the stock game. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "cpu.h"
 #include "decls.h"
+#include <math.h>
 
 void dispatch_indirect(CPU *c, uint32_t target);
 uint32_t gheap_alloc(int kind, uint32_t size, int zero);
@@ -191,8 +193,74 @@ void sub_00439360(CPU *restrict c){
 }
 /* the glow quad, cdecl(rec, matrix, a3, intensity) from 0043DA77 / 0043DD62 */
 void sub_0043cdd0(CPU *restrict c){
-    if ((RET != 0x0043DA7Cu && RET != 0x0043DD67u) || !enter(c) || !pur_fx_flag(4)){ sub_0043cdd0_orig(c); return; }
-    IN(); pur_fx_glow(ARG(0), (int)ARG(1), (int)ARG(2), ARGF(3)); OUT(0);
+    {   /* GLOWCOL=1 (debug): the glow record's colours, kind, and where the car's R3DCar points near it */
+        static int gc = -1; if (gc < 0){ const char *e = getenv("GLOWCOL"); gc = e && *e == '1'; }
+        if (gc && (RET == 0x0043DA7Cu || RET == 0x0043DD67u)){
+            static int seen[32];
+            const uint32_t rec = ARG(0), mat = ARG(1), n = MR32(0x005E8B58u);
+            for (uint32_t i = 0; i < n && i < 32; i++){
+                const uint32_t car = MR32(0x006CE180u + 4u * i);
+                if (!car || MR32(car + 0x41Cu) != mat) continue;
+                if (seen[i]++ < 6){
+                    const uint32_t r3d = MR32(car + 0x74Cu);
+                    fprintf(stderr, "[glowcol] car %u ret %x rec %08x col %08x %08x kind %u r3d %08x", i, RET, rec, MR32(rec + 0x40u), MR32(rec + 0x44u), MR8(rec + 0x4Cu), r3d);
+                    const uint32_t fx = MR32(MR32(r3d + 0xB0u)), ents = MR32(fx + 0xCu), cnt = MR32(fx + 0x10u);
+                    fprintf(stderr, " fx %08x ents %08x n %u:", fx, ents, cnt);
+                    for (uint32_t k = 0; k < cnt && k < 128; k++)
+                        for (uint32_t f = 0; f < 0x54u; f += 4){
+                            const uint32_t p = MR32(ents + 0x54u * k + f);
+                            if (p >= 0x10000u && p <= rec && rec - p < 0x40000u) fprintf(stderr, " e%u+%x->+%x", k, f, rec - p);
+                        }
+                    fprintf(stderr, "\n");
+                }
+                break;
+            }
+        }
+    }
+    {   /* GLOWLOG=1 (debug, FAR2): each car's distance to the camera / ticks since its last glow call, the camera's +C */
+        static int gl = -1; if (gl < 0){ const char *e = getenv("GLOWLOG"); gl = e && *e == '1'; }
+        if (gl && (RET == 0x0043DA7Cu || RET == 0x0043DD67u)){
+            static uint32_t last[32], lastlog;
+            const uint32_t mat = ARG(1), cam = MR32(MR32(0x00628130u) + 0x10u), tick = MR32(0x00606AC4u);
+            const uint32_t n = MR32(0x005E8B58u);
+            for (uint32_t i = 0; i < n && i < 32; i++){
+                const uint32_t car = MR32(0x006CE180u + 4u * i);   /* CARS_L_CARS (pu_cars.h, moved) */
+                if (car && MR32(car + 0x41Cu) == mat){ last[i] = tick; break; }
+            }
+            if (tick - lastlog >= 60){ lastlog = tick;
+                fprintf(stderr, "[glow] t %u camC %g I %g car:dist/age", tick, MRF32(MR32(0x00628130u) + 0xCu), ARGF(3));
+                for (uint32_t i = 0; i < n && i < 32; i++){
+                    const uint32_t car = MR32(0x006CE180u + 4u * i); if (!car) continue;
+                    const float dx = MRF32(car + 0x330u) - MRF32(cam + 0x10Cu), dy = MRF32(car + 0x334u) - MRF32(cam + 0x110u), dz = MRF32(car + 0x338u) - MRF32(cam + 0x114u);
+                    fprintf(stderr, " %u:%.0f/%d", i, sqrtf(dx * dx + dy * dy + dz * dz), last[i] ? (int)(tick - last[i]) : -1);
+                }
+                fprintf(stderr, "\n");
+            }
+        }
+    }
+    /* FAR2: the glow's depth bias is round(-20000 [005B36EC] * facing * level * cam[+C] / d^2) (0043D446 fistp -> 00537A60 -> the
+     * Thrash depth-bias state, r_web.c: value / 4096 of the depth left, about value * d / 4096 m toward the camera). It pulls the
+     * glow out of the lamp; it falls as 1 / d and rounds to 0 at ~100 m (cam[+C] 0.5, level 1), where the glow sinks behind the lamp
+     * (checked: no glow at ~105 m, glows at 100-137 m with GLOWFAR=0.3). A camera with +C 0.15 (seen in
+     * some runs) cuts it at ~60 m. GLOWFAR=<m>: the constant grows with the distance for the call, so the pull stays >= m metres. */
+    static float gf = -1.0f; if (gf < 0.0f){ const char *e = getenv("GLOWFAR"); gf = e ? (float)atof(e) : 0.3f; if (!(gf > 0.0f && gf < 5.0f)) gf = 0.0f; }   /* on: 0.3 m, GLOWFAR=0 off */
+    const int glow = RET == 0x0043DA7Cu || RET == 0x0043DD67u;
+    uint32_t k0 = 0;
+    if (gf > 0.0f && glow){
+        const uint32_t mat = ARG(1), cam = MR32(MR32(0x00628130u) + 0x10u), n = MR32(0x005E8B58u);
+        const float cc = MRF32(MR32(0x00628130u) + 0xCu);
+        for (uint32_t i = 0; i < n && i < 32; i++){
+            const uint32_t car = MR32(0x006CE180u + 4u * i);   /* CARS_L_CARS (pu_cars.h, moved) */
+            if (!car || MR32(car + 0x41Cu) != mat) continue;
+            const float dx = MRF32(car + 0x330u) - MRF32(cam + 0x10Cu), dy = MRF32(car + 0x334u) - MRF32(cam + 0x110u), dz = MRF32(car + 0x338u) - MRF32(cam + 0x114u);
+            const float d = sqrtf(dx * dx + dy * dy + dz * dz), sc = cc > 0.01f ? gf * 4096.0f * d / (20000.0f * cc) : 0.0f;
+            if (sc > 1.0f && sc < 1000.0f){ k0 = MR32(0x005B36ECu); MRF32(0x005B36ECu) = -20000.0f * sc; }
+            break;
+        }
+    }
+    if (!glow || !enter(c) || !pur_fx_flag(4)) sub_0043cdd0_orig(c);
+    else { IN(); pur_fx_glow(ARG(0), (int)ARG(1), (int)ARG(2), ARGF(3)); OUT(0); }
+    if (k0) MR32(0x005B36ECu) = k0;
 }
 /* the cheat bits, cdecl(bit) -> al: RACE_TYPE (004EB4FF) and the cops of a race setup (004ED1A7) */
 void sub_004d8790(CPU *restrict c){
@@ -238,13 +306,46 @@ void sub_004a7660(CPU *restrict c){
     if (RET != 0x004A822Au || !enter(c) || !pur_fx_flag(5)){ sub_004a7660_orig(c); return; }
     IN(); pur_fx_player_audio((int)ARG(0)); OUT(0);
 }
-/* the lap update, cdecl(car) from 00416A14 */
+/* the lap update, cdecl(car) from 00416A14; LM1 endurance (runtime/pu_lemans.c): its clock runs first */
+int lm_race_on(void); void lm_lap(uint32_t car); void lm_hud(void); uint32_t lm_lap_slot(uint32_t car);
+void lm_lap_done(uint32_t car, int32_t lap0);
 void sub_00416310(CPU *restrict c){
-    if (RET != 0x00416A19u || !enter(c) || !pur_fx_flag(5)){ sub_00416310_orig(c); return; }
-    IN(); pur_fx_lap((int)ARG(0)); OUT(0);
+    uint32_t keep = 0, kept = 0, car = 0; int32_t lap0 = 0;
+    if (RET == 0x00416A19u && lm_race_on()){
+        car = ARG(0); lap0 = (int32_t)MR32(car + 0xB20u);
+        lm_lap(car); keep = lm_lap_slot(car); if (keep) kept = MR32(keep);
+    }
+    /* pur_fx_flag(5) is on whenever the pursuit module is in (every race): the body goes through pur_fx_lap then, so the
+     * endurance's after-steps run on both ways */
+    if (RET != 0x00416A19u || !enter(c) || !pur_fx_flag(5)) sub_00416310_orig(c);
+    else { IN(); pur_fx_lap((int)ARG(0)); OUT(0); }
+    if (car) lm_lap_done(car, lap0);
+    if (keep) MR32(keep) = kept;
 }
 /* a text visual's draw, thiscall(self, text, a, b, c) from the position board 0042B4CC */
 void sub_004312b0(CPU *restrict c){
+    {   /* LM_TEXTLOG=1 (debug): each new text a HUD text visual draws, once, with its caller */
+        static int tl = -1; static uint32_t seen[256]; static int ns;
+        if (tl < 0) tl = getenv("LM_TEXTLOG") && *getenv("LM_TEXTLOG") == '1';
+        const uint32_t t = MR32(c->esp + 4u);
+        if (tl && t && t < 0x7F000000u){
+            char b[96]; memcpy(b, g_mem + t, sizeof b - 1); b[sizeof b - 1] = 0;
+            int digits = 1; for (const char *q = b; *q; q++) if (!strchr("0123456789:./ ", *q)) digits = 0;
+            if (digits) goto text_done;
+            uint32_t h = RET * 2654435761u; for (const char *q = b; *q; q++) h = h * 31u + (uint8_t)*q;
+            int k = 0; while (k < ns && seen[k] != h) k++;
+            if (k == ns && ns < 256){ seen[ns++] = h; fprintf(stderr, "[lm] text from %08x: '%s'\n", RET, b); }
+        }
+    }
+text_done:
+    /* LM2: the lap panel (00432B60) draws the race's lap count (_itoa of 006573F0 at 00432EED) from 00432F7E; an endurance
+     * race has 99 laps to never end by laps, so that text is left out there ("lap 3", not "lap 3/99") */
+    if (RET == 0x00432F7Eu && lm_race_on() && enter(c)){
+        static uint32_t blank; static int logged;
+        if (!blank){ blank = gheap_alloc(1, 4, 1); MR32(blank) = 0; }
+        if (!logged){ logged = 1; fprintf(stderr, "[lm] LM2 lap panel: total '%.8s' left out\n", (const char *)(g_mem + ARG(0))); }
+        MR32(c->esp + 4u) = blank;
+    }
     if (RET != 0x0042B4D1u || !enter(c) || !pur_fx_flag(5)){ sub_004312b0_orig(c); return; }
     IN();
     uint32_t a[4];
@@ -254,6 +355,7 @@ void sub_004312b0(CPU *restrict c){
 }
 /* the HUD text flush, cdecl() from 00425B1A (after the wrong-way message) */
 void sub_0041a330(CPU *restrict c){
+    if (RET == 0x00425B1Fu && enter(c)){ lm_race_on(); IN(); lm_hud(); { void pu_night_frame(void); pu_night_frame(); } g_esp = _esp0; g_pc = c; }   /* NIGHT1 (pu_night.c) */
     if (RET != 0x00425B1Fu || !enter(c) || !pur_fx_flag(6)){ sub_0041a330_orig(c); return; }
     IN(); pur_fx_hud_flush(); OUT(0);
 }
@@ -296,10 +398,14 @@ void sub_004fbc10(CPU *restrict c){
     if (!enter(c) || !pur_menu_on()) return;
     const uint32_t _esp0 = g_esp; g_esp = c->esp; pur_menu_track_lists(); g_esp = _esp0; g_pc = c;
 }
-/* 004E06D0 (runtime/pu_ext.c): the menu's strings 30101..30103, a guest copy each */
+/* 004E06D0 (runtime/pu_ext.c): the menu's strings 30101..30111 (Hot Pursuit, LM2 24 hours), a guest copy each; while the
+ * laps row is the 24 hours race time (runtime/nettest.c duration_tick) its label, 13508 (location.lay) and 22804
+ * (locationMP.lay), is 30111 "race time" */
+int pur_menu_duration_on(void);
 uint32_t pur_string(CPU *c, uint32_t id){
-    if (id < 30101u || id > 30103u || !enter(c) || !pur_menu_on()) return 0;
-    static uint32_t copy[3];
+    if ((id == 13508u || id == 22804u) && pur_menu_duration_on()) id = 30111u;
+    if (id < 30101u || id > 30111u || !enter(c) || !pur_menu_on()) return 0;
+    static uint32_t copy[11];
     const char *s = pur_menu_string(id);
     if (!s) return 0;
     if (!copy[id - 30101u]){

@@ -3,7 +3,7 @@
 //
 // Ring (bytes): magic 0, seg_count 4, published 8, consumed 12, presents_pub 16, presents_done 20, segments 24 (32 bytes each:
 // ready, cmd_words, vtx_bytes, up_bytes, has_present, cmd, vtx, up).
-const C = { VIDEO: 1, TEX_CREATE: 2, TEX_DESTROY: 3, TEX_WRITE: 4, TEX_GENMIPS: 5, SCISSOR: 6, PIPE: 7, BIND: 8, UNIFORM: 9, DRAW: 10, PRESENT: 11, READRECT: 12, TARGET: 13, CUBE_MIPS: 14, PAINT: 15, HEADBOX: 16 };
+const C = { VIDEO: 1, TEX_CREATE: 2, TEX_DESTROY: 3, TEX_WRITE: 4, TEX_GENMIPS: 5, SCISSOR: 6, PIPE: 7, BIND: 8, UNIFORM: 9, DRAW: 10, PRESENT: 11, READRECT: 12, TARGET: 13, CUBE_MIPS: 14, PAINT: 15, HEADBOX: 16, BOTLAMP: 17 };
 const VSIZE = 48, VERTEX_BUFFER = 24 << 20, UBO_ALIGN = 256, UBO_SLOTS = 65536 / 256 * 64;
 
 import { gfxLines, gfxSamples } from '../quality';
@@ -17,7 +17,8 @@ struct U { screen: vec2f, alphaRef: f32, depthBias: f32, fogColor: vec4f, fogDen
 // live tuning (gpu/tune.ts): h0 intensity, -, range, spread; h1 cutoff, step-up, softness, hot spot; h2 wrap, fringe, warm, day strength;
 // h3 lamp height, ahead, spacing, vertical spread; w0 rim blur, sun glow, symmetry, rim debug; h4 on cars, cars' shine, shadows, -.
 // nb.x: the other cars' boxes in bx (3 each, runtime/web/r_web.c head_boxes): written once a frame by C.HEADBOX
-struct T { h0: vec4f, h1: vec4f, h2: vec4f, h3: vec4f, w0: vec4f, h4: vec4f, nb: vec4f, bx: array<vec4f, 48> };
+// nl.x: the other cars' lamps in bl (3 each, r_web.c bot_lamps), nl.y their strength: written once a frame by C.BOTLAMP
+struct T { h0: vec4f, h1: vec4f, h2: vec4f, h3: vec4f, w0: vec4f, h4: vec4f, nb: vec4f, bx: array<vec4f, 48>, nl: vec4f, bl: array<vec4f, 18> };
 @group(0) @binding(1) var<uniform> tn: T;
 @group(1) @binding(0) var tx: texture_2d<f32>;
 @group(1) @binding(1) var sm: sampler;
@@ -50,16 +51,44 @@ fn finite(x: f32) -> bool { return x == x && abs(x) < 1e30; }
   o.ray = vec3f((su - u.proj.z) / select(1.0, u.proj.x, abs(u.proj.x) > 1e-6), -(sv - u.proj.w) / select(1.0, u.proj.y, abs(u.proj.y) > 1e-6), -1.0);
   return o;
 }
+// LM1 day/night (runtime/pu_lemans.c -> r_web.c r_daylight): x1.xyz = the light of the hour on this draw (world or sky), x1.w = on
+fn dayl() -> vec3f { return select(vec3f(1.0), u.x1.xyz, u.x1.w > 0.0); }
 fn fog(rgb: vec3f, q: f32) -> vec3f {
   if (u.fogColor.w <= 0.0) { return rgb; }
   let w = 1.0 / max(q, 1e-6);
   let f = clamp((1.0 - exp(-u.fogDensity * w)) * u.fogScale, 0.0, 1.0);
-  return mix(rgb, u.fogColor.rgb, f);
+  return mix(rgb, u.fogColor.rgb * dayl(), f);
 }
 const LANE_A2C = false;
-fn shade(i: VO) -> vec4f {
+// MIPCOV (2026-12-15): a cutout keeps its coverage in the far mips. A box-filtered mip averages a thin leaf, a branch or a wire mesh
+// below the alpha threshold, so a distant tree or fence thinned into sparse splinters on every track (stock, NFS4, GT4). The
+// cutout's alpha grows with the mip level it reads, x(1 + P_MIPCOV * level) (B. Golus, "Anti-aliased alpha test"); 0 = off.
+// Since FAR1 only for the alpha test (no MSAA, or ?cuta2c=0).
+const P_MIPCOV = 0.25;
+fn mip_level(g: vec2f, levels: u32) -> f32 {
+  let lx = length(dpdx(g)); let ly = length(dpdy(g));
+  let lod = log2(max(max(min(lx, ly), max(lx, ly) / 16.0), 1e-6)) + u.lodBias;      // the sampler's anisotropy 16
+  return clamp(lod, 0.0, f32(levels) - 1.0);
+}
+// FAR1 (2026-12-15): under MSAA a world cutout's alpha is its sample coverage (an alpha-to-coverage pipeline, renderer.ts cutKey).
+// The alpha test made every far tree, fence and wire mesh binary pixel noise that changed from frame to frame (the "splinters").
+// Magnified (a texel over a pixel or more): the bilinear ramp sharpened to one pixel at the 0.5 contour, crisp leaves with smooth
+// edges. Minified (2+ texels a pixel along the long axis): the filtered alpha itself, which for a keyed 0/1 texture is the share of
+// the footprint the cutout covers: a far fence is a fine veil, a far crown keeps its mass. CUT_DBG 1: magnified magenta, minified green.
+const CUT_A2C = false;
+const CUT_DBG = 0;
+fn cut_cov(a: f32, g: vec2f) -> f32 {
+  let major = max(length(dpdx(g)), length(dpdy(g)));
+  let sharp = clamp((a - 0.5) / max(fwidth(a), 1e-4) + 0.5, 0.0, 1.0);
+  return mix(sharp, clamp(a, 0.0, 1.0), clamp(log2(max(major, 1e-6)), 0.0, 1.0));
+}
+fn shade(i: VO) -> vec4f { return shade_(i, false); }
+// cov: the pipeline turns a world cutout's alpha into coverage (fs only; a cube face and the mask pass keep the alpha test)
+fn shade_(i: VO, cov: bool) -> vec4f {
   var uv = i.uvq.xy / i.uvq.z;
   let dim = vec2f(textureDimensions(tx, 0));
+  let g = uv * dim;
+  let lvl = mip_level(g, textureNumLevels(tx));
   if (i.rect.z > i.rect.x && i.rect.w > i.rect.y) {
     let half_ = 0.5 / dim;
     let lo = i.rect.xy + half_; let hi = i.rect.zw - half_;
@@ -69,11 +98,25 @@ fn shade(i: VO) -> vec4f {
     let h = 1.5 / dim;
     uv = clamp(uv, h, vec2f(1.0) - h);
   }
-  let t = textureSampleBias(tx, sm, uv, u.lodBias);
+  var t = textureSampleBias(tx, sm, uv, u.lodBias);
+  // NIGHT4: a night track's day texture (runtime/web/r_web.c night maps, mode 1) in paintTx for the texture's colour by
+  // 1 - the night (x0.w), lit as the texture; the texture's own alpha stays
+  if (u.x0.w > 0.0) { let dm = textureSampleBias(paintTx, sm, uv, u.lodBias); t = vec4f(mix(t.rgb, dm.rgb, u.x0.w), t.a); }
   var r = t * i.color;
+  r = vec4f(r.rgb * dayl(), r.a);
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { r = vec4f(r.rgb + t.rgb * headlight(i), r.a); }
+  // NIGHT3: a converted NFS4 track's lit windows (runtime/web/r_web.c night windows): the wall's window map in paintTx (the lit
+  // window's colour, alpha on the panes) over the lit wall by the night x0.y, x the gain x0.z; emissive, the fog below dims it
+  if (u.x0.y > 0.0) { let w = textureSampleBias(paintTx, sm, uv, u.lodBias); r = vec4f(mix(r.rgb, w.rgb * u.x0.z, w.a * u.x0.y), r.a); }
   // LANE1: a road marking keeps its alpha, the pipeline turns it into sample coverage
   if (LANE_A2C && u.hard > 1.5) { return vec4f(fog(r.rgb, i.uvq.z), r.a); }
+  // FAR1: a world cutout's coverage
+  if (cov && u.hard > 0.5) {
+    let c = cut_cov(r.a, g);
+    if (CUT_DBG == 1) { return vec4f(mix(vec3f(1.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), clamp(log2(max(max(length(dpdx(g)), length(dpdy(g))), 1e-6)), 0.0, 1.0)), c); }
+    return vec4f(fog(r.rgb, i.uvq.z), c);
+  }
+  if (u.hard > 0.5) { r.a *= 1.0 + P_MIPCOV * lvl; }
   if (u.alphaRef > 0.0 && r.a < u.alphaRef) { discard; }
   if (u.hard > 0.5) { r.a = 1.0; }
   return vec4f(fog(r.rgb, i.uvq.z), r.a);
@@ -141,7 +184,25 @@ fn headShadow(Pl: vec3f, Ll: vec3f) -> f32 {
   return vis;
 }
 // the warm / xenon tint of the beams
-fn headCol() -> vec3f {
+// LAMPCOL: a car's own lamp colour (runtime/pu_paint.c lamp_col: its headlight glow's, 0xRRGGBB in a float; 0 = not known). The
+// stock warm glow fff2a8 (all the cars but the 996's xenon) keeps the tuned colour (hlwarm); another colour moves it by its ratio
+// to fff2a8, the brightness kept. The player's in tn.nl.z, each other car's in its lamp entry's up.w.
+fn glowRGB(p: f32) -> vec3f {
+  let ci = u32(p);
+  let c = vec3f(f32((ci >> 16u) & 255u), f32((ci >> 8u) & 255u), f32(ci & 255u)) / 255.0;
+  return max(c, vec3f(0.05));
+}
+fn lampTint(p: f32) -> vec3f {
+  let base = tuneCol();
+  if (p < 0.5) { return base; }
+  let t = base * glowRGB(p) / vec3f(1.0, 0.949, 0.659);
+  let w = vec3f(0.299, 0.587, 0.114);
+  return t * (dot(base, w) / max(dot(t, w), 0.01));
+}
+// the other cars' lamps' colour at the last botLamps / botCar call, mixed by what each lamp gave
+var<private> g_bt: vec3f = vec3f(1.0, 0.97, 0.9);
+fn headCol() -> vec3f { return lampTint(tn.nl.z); }
+fn tuneCol() -> vec3f {
   let warm = tn.h2.z;
   return select(mix(vec3f(1.0, 0.97, 0.9), vec3f(1.0, 0.82, 0.55), -warm), mix(vec3f(1.0, 0.97, 0.9), vec3f(0.82, 0.9, 1.0), warm), warm >= 0.0);
 }
@@ -173,8 +234,10 @@ fn headAt(P: vec3f, N: vec3f, V: vec3f, ks: f32, rough: f32) -> vec4f {
     }
     acc += vec3f(b.x, b.y, sp) * (sh * on);
   }
-  // hu.w: the game's night flag (00628A28); by day the switched-on beams light at tn.h2.w of their night strength
-  let s = select(tn.h2.w, 1.0, u.hu.w > 0.0) * tn.h0.x;
+  // hu.w: the night, 0..1 (the game's night flag 00628A28 = 1; LM1's hour fades it in, pu_lemans.c g_dark); by day the
+  // switched-on beams light at tn.h2.w of their night strength, and between the two in step with the dark (a 0/1 switch here
+  // made them jump to full at the first dusk, user 2026-12-15)
+  let s = mix(tn.h2.w, 1.0, clamp(u.hu.w, 0.0, 1.0)) * tn.h0.x;
   return vec4f((headCol() * acc.x + vec3f(0.35, 0.55, 1.0) * acc.y) * s, acc.z * s);
 }
 fn headlight(i: VO) -> vec3f {
@@ -184,9 +247,99 @@ fn headlight(i: VO) -> vec3f {
   if (i.uvq.z == 1.0 || dot(Nx, Nx) < 1e-12 || -P.z > 200.0) { return vec3f(0.0); }
   var N = normalize(Nx);
   if (dot(N, P) > 0.0) { N = -N; }
-  return headAt(P, N, -normalize(P), 0.0, 1.0).rgb;
+  let bl = botLamps(P, N);
+  return headAt(P, N, -normalize(P), 0.0, 1.0).rgb + g_bt * bl;
 }
-@fragment fn fs(i: VO) -> @location(0) vec4f { return shade(i); }
+// LAMP2: the other cars' headlights at night (runtime/pu_paint.c pu_bot_lamps: up to 6, the nearest, in the player's car frame; both
+// lamps as one pool, one lamp's pool on its side at half strength, broken or switched off: none). The player's low beam made cheap:
+// its spread, cutoff, vertical profile and range, no hot spot, fringe, shine or shadows. Only on what headlight() lights (the track,
+// the rims).
+fn botLamps(P: vec3f, N: vec3f) -> f32 {
+  let n = min(i32(tn.nl.x), 6);
+  if (n == 0) { return 0.0; }
+  let dP = P - u.hp.xyz;
+  let Pl = vec3f(dot(dP, u.hr.xyz), dot(dP, u.hu.xyz), dot(dP, u.hf.xyz));
+  let Nl = vec3f(dot(N, u.hr.xyz), dot(N, u.hu.xyz), dot(N, u.hf.xyz));
+  let rng = max(tn.h0.z, 1.0);
+  let w = max(tn.h0.w, 0.01);
+  let vb = max(tn.h3.w, 0.005);
+  var acc = 0.0;
+  var bt = vec3f(0.0);
+  for (var k = 0; k < n; k++) {
+    let L = tn.bl[3 * k]; let F = tn.bl[3 * k + 1]; let U = tn.bl[3 * k + 2].xyz;
+    let d = Pl - L.xyz;
+    let f = dot(d, F.xyz);
+    if (f < 0.5) { continue; }
+    let d2 = dot(d, d);
+    if (d2 > 16.0 * rng * rng) { continue; }
+    // the height over the lamp and the side offset, per metre ahead
+    let v = dot(d, U) / f;
+    let h2 = max(d2 / (f * f) - 1.0 - v * v, 0.0);
+    if (h2 > 9.0 * w * w) { continue; }
+    let mask = smoothstep(tn.h1.x + tn.h1.z, tn.h1.x - tn.h1.z, v);
+    let dv = tn.h1.x - v;
+    let vert = mix(0.12, 1.0, exp(-dv * dv / (2.0 * vb * vb)));
+    let att = 1.0 / (1.0 + d2 / (rng * rng));
+    let ndl = clamp((dot(Nl, -d * inverseSqrt(max(d2, 1e-4))) + tn.h2.x) / (1.0 + tn.h2.x), 0.0, 1.0);
+    let a = L.w * F.w * exp(-h2 / (2.0 * w * w)) * vert * mask * att * ndl;
+    acc += a;
+    bt += lampTint(tn.bl[3 * k + 2].w) * a;
+  }
+  g_bt = select(tuneCol(), bt / max(acc, 1e-6), acc > 1e-6);
+  // the player's own cabin from the cockpit camera: what comes in through the rear window
+  if (u.camF.w > 0.5 && dot(P, P) < 9.0) { acc *= 0.25; }
+  // a soft ceiling on the sum: one car as it is, a pack behind (its cars shade each other, no shadows here) no brighter than ~1.5
+  acc = acc / sqrt(1.0 + acc * acc / 0.49);
+  return acc * tn.h0.x * tn.nl.y;
+}
+// LAMP3: the same lamps on the cars' paint and glass, the player's own car too (a car behind lights its tail). x: the light (the
+// beam's shape, a third of it above the cutoff: a low beam's stray light, or a tail would be lit to the bumper only), y: the shine,
+// a GGX spot per lamp (the two 1.2 m apart; rough, ks its strength). No shadows. A car's own lamps are ahead of its body: skipped.
+fn botCar(P: vec3f, N: vec3f, V: vec3f, ks: f32, rough: f32) -> vec2f {
+  let n = min(i32(tn.nl.x), 6);
+  if (n == 0) { return vec2f(0.0); }
+  let dP = P - u.hp.xyz;
+  let Pl = vec3f(dot(dP, u.hr.xyz), dot(dP, u.hu.xyz), dot(dP, u.hf.xyz));
+  let Nl = vec3f(dot(N, u.hr.xyz), dot(N, u.hu.xyz), dot(N, u.hf.xyz));
+  let Vl = vec3f(dot(V, u.hr.xyz), dot(V, u.hu.xyz), dot(V, u.hf.xyz));
+  let rng = max(tn.h0.z, 1.0);
+  let w = max(tn.h0.w, 0.01);
+  let vb = max(tn.h3.w, 0.005);
+  let nv = max(dot(Nl, Vl), 0.001);
+  var e = 0.0;
+  var sp = 0.0;
+  var bt = vec3f(0.0);
+  for (var k = 0; k < n; k++) {
+    let e0 = e + sp;
+    let L = tn.bl[3 * k]; let F = tn.bl[3 * k + 1]; let U = tn.bl[3 * k + 2].xyz;
+    let d = Pl - L.xyz;
+    let f = dot(d, F.xyz);
+    let d2 = dot(d, d);
+    if (f < 0.3 || d2 > 3600.0) { continue; }
+    let v = dot(d, U) / f;
+    let h2 = max(d2 / (f * f) - 1.0 - v * v, 0.0);
+    if (h2 > 9.0 * w * w) { continue; }
+    let mask = mix(0.35, 1.0, smoothstep(tn.h1.x + tn.h1.z, tn.h1.x - tn.h1.z, v));
+    let dv = tn.h1.x - v;
+    let vert = mix(0.12, 1.0, exp(-dv * dv / (2.0 * vb * vb)));
+    let lamp = F.w * exp(-h2 / (2.0 * w * w)) * vert * mask / (1.0 + d2 / (rng * rng));
+    e += L.w * lamp * clamp((dot(Nl, -d * inverseSqrt(max(d2, 1e-4))) + 0.15) / 1.15, 0.0, 1.0);
+    let both = L.w > 1.5;
+    let R = cross(U, F.xyz) * select(0.0, 0.6, both);
+    for (var j = 0; j < select(1, 2, both); j++) {
+      let l = normalize(L.xyz + R * (1.0 - 2.0 * f32(j)) - Pl);
+      let nl = dot(Nl, l);
+      if (nl <= 0.0) { continue; }
+      let H = normalize(Vl + l);
+      sp += lamp * ks * D_GGX(max(dot(Nl, H), 0.0), rough) * fresnel(vec3f(0.04), max(dot(Vl, H), 0.0)).x / (4.0 * nv * nl + 0.001) * nl;
+    }
+    bt += lampTint(tn.bl[3 * k + 2].w) * (e + sp - e0);
+  }
+  g_bt = select(tuneCol(), bt / max(e + sp, 1e-6), e + sp > 1e-6);
+  e = e / sqrt(1.0 + e * e / 1.44);   // the soft ceiling, as on the track
+  return vec2f(e, sp) * tn.h0.x * tn.nl.y;
+}
+@fragment fn fs(i: VO) -> @location(0) vec4f { return shade_(i, CUT_A2C); }
 // WHEEL1: the rim (the car's tpage4, its quarter u, v < 0.5, centre 0.25, 0.25) smeared round its centre by the wheels' turn in a
 // frame (radians, per corner: rect = (spin, 0, 0, 8), runtime/web/r_web.c wheel_corners): 12 samples over the arc. The tyre's tread
 // and the rest of the page as is. tn.w0.x: the live blur scale (gpu/tune.ts).
@@ -209,6 +362,7 @@ fn headlight(i: VO) -> vec3f {
     t = textureSampleGrad(tx, sm, uv, gx, gy);
   }
   var r = t * i.color;
+  r = vec4f(r.rgb * dayl(), r.a);
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { r = vec4f(r.rgb + t.rgb * headlight(i) * tn.h4.x, r.a); }
   // ?t_wheeldbg=1: the corner's turn as red (none: green), to see which rims the runtime matched
   if (tn.w0.w > 0.0 && i.rect.w == 8.0) { r = vec4f(mix(vec3f(0.0, 0.6, 0.0), vec3f(1.0, 0.0, 0.0), clamp(i.rect.x * 2.0, 0.0, 1.0)), r.a); }
@@ -375,10 +529,13 @@ fn shade_car(Nb: vec3f, Nc: vec3f, N: vec3f, V: vec3f, L: vec3f, base: vec3f, df
   // the knee washed them out on light paint (the user picked 0.85, 2026-11-26; ?seam=0 = off, ?seam=<0..3> to try)
   if (P_SEAM > 0.0) { rgb *= max(mix(1.0, clamp(1.0 - gv / 127.5, 0.0, 1.0), P_SEAM), 0.0); }
   rgb = mix(albedo.rgb * i.color.rgb, rgb, pk.r);   // texels the game does not paint keep the stock look
+  rgb *= dayl();
   // HEAD2: the player's beams on the car: its colour lit (tn.h4.x), the lamps' spot in the clear coat by the paint's gloss (tn.h4.y)
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) {
     let hl = headAt(P, N, V, tn.h4.y * (0.25 + 0.75 * keep * pk.r) * 20.0, mix(0.35, 0.08, keep * pk.r));
     rgb += albedo.rgb * hl.rgb * tn.h4.x + headCol() * hl.w;
+    let bc = botCar(P, N, V, tn.h4.y * (0.25 + 0.75 * keep * pk.r) * 20.0, mix(0.35, 0.14, keep * pk.r));
+    rgb += g_bt * (albedo.rgb * bc.x * tn.h4.x + bc.y);
   }
   return vec4f(fog(rgb, i.uvq.z), a);
 }
@@ -407,6 +564,8 @@ const G_ROUGH = 0.02; const G_SPEC = 20.0; const G_REFL = 1.0; const G_F0 = 0.04
     }
   }
   if (g < 0.5) { discard; }
+  // camF.w: the cockpit camera (r_web.c paint_uniform): the player's own glass, seen from inside (within 3 m), reflects nothing
+  if (u.camF.w > 0.5 && dot(P, P) < 9.0) { discard; }
   let L = u.sun.xyz; let H = normalize(V + L);
   let NdotV = max(dot(N, V), 0.001); let NdotL = max(dot(N, L), 0.0); let NdotH = max(dot(N, H), 0.0); let VdotH = max(dot(V, H), 0.0);
   let t = 1.0 - NdotV; let t2 = t * t;
@@ -415,8 +574,8 @@ const G_ROUGH = 0.02; const G_SPEC = 20.0; const G_REFL = 1.0; const G_F0 = 0.04
   let sun = SUN_COL * P_SUN_REFL * vis;
   let env = envGain(envK(N, V, G_ROUGH * MAXMIP, P_SUN_REFL * vis), u.x0.x);
   let spec = sun * G_SPEC * lum(i.color.rgb) * (D_GGX(NdotH, G_ROUGH) * G_Smith(NdotV, NdotL, G_ROUGH) * fresnel(vec3f(G_F0), VdotH)) / (4.0 * NdotV * NdotL + 0.001) * NdotL;
-  var refl = env * F * G_REFL + spec;
-  if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { refl += headCol() * headAt(P, N, V, tn.h4.y * 20.0, 0.05).w; }
+  var refl = (env * F * G_REFL + spec) * dayl();
+  if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { let gb = botCar(P, N, V, tn.h4.y * 20.0, 0.05).y; refl += headCol() * headAt(P, N, V, tn.h4.y * 20.0, 0.05).w + g_bt * gb; }
   // the fog hides the reflection as it hides the glass under it (that one is fogged already)
   let clear = fog(vec3f(1.0), i.uvq.z).r - fog(vec3f(0.0), i.uvq.z).r;   // 1 - the fog's share
   let out_ = vec4f(refl * clear, F * clear);
@@ -565,7 +724,7 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   let W = canvas.width, H = canvas.height;
   // AA1 (PC dx11z [display] msaa): the scene draws into a 4x multisampled colour + depth pair, resolved into colorTex before a
   // present, a shot or a pixel read. ?msaa=1 turns it off. The PC's alpha-to-coverage ended as "discard below the game's
-  // threshold, survivors opaque", which the shader's hard cutout already does, so there is no coverage from alpha here.
+  // threshold, survivors opaque" (its hard cutout); here the hard cutouts take coverage from alpha since FAR1 (cutKey).
   const msaaParam = Number(new URLSearchParams(location.search).get('msaa') ?? gfxSamples());
   const SAMPLES = msaaParam === 1 ? 1 : 4;
   const bloomParam = new URLSearchParams(location.search).get('bloom');
@@ -618,6 +777,8 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   if (glassDbg === 1) code = code.replace('  return out_;', '  return vec4f(1.0, 0.0, 1.0, 1.0);');
   if (glassDbg === 2) code = code.replace('  return out_;', '  return vec4f(refl, 1.0);');
   if (glassDbg === 3) code = code.replace('  if (g < 0.5) { discard; }', '').replace('  return out_;', '  return vec4f(1.0, 0.0, 1.0, 1.0);');
+  // 4: the cockpit test's inputs: red = camF.w (the cockpit camera), green = the distance / 10 (camera units)
+  if (glassDbg === 4) code = code.replace('  if (u.camF.w > 0.5 && dot(P, P) < 9.0) { discard; }', '').replace('  return out_;', '  return vec4f(select(0.0, 1.0, u.camF.w > 0.5), clamp(length(P) / 10.0, 0.0, 1.0), 0.0, 1.0);');
   // ?carbias=<-4..2>: the car page's mip bias (negative = sharper: thin seams survive the distance); ?seam=<0..3> (see fs_car)
   const carBias = Number(new URLSearchParams(location.search).get('carbias') ?? NaN);
   if (carBias >= -4 && carBias <= 2) code = code.replace('const P_CAR_BIAS = 0.0;', `const P_CAR_BIAS = ${carBias.toFixed(3)};`);
@@ -628,7 +789,16 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   const spinQ = Number(new URLSearchParams(location.search).get('wheelspin') ?? NaN);
   if (spinQ >= 0 && spinQ <= 3) code = code.replace('let ang = min(select(0.0, i.rect.x, i.rect.w == 8.0) * tn.w0.x, 2.6);', `let ang = ${spinQ.toFixed(3)};`);
   if (peelQ >= 0 && peelQ <= 2) code = code.replace('const P_PEEL = 0.5;', `const P_PEEL = ${peelQ.toFixed(3)};`);
+  // ?mipcov=<0..1>: a far cutout's alpha gain per mip level (0 = off, the old thinning)
+  const mipCov = Number(new URLSearchParams(location.search).get('mipcov') ?? NaN);
+  if (mipCov >= 0 && mipCov <= 1) code = code.replace('const P_MIPCOV = 0.25;', `const P_MIPCOV = ${mipCov.toFixed(3)};`);
   if (SAMPLES > 1) code = code.replace('const LANE_A2C = false;', 'const LANE_A2C = true;');
+  // FAR1: under MSAA the world's hard cutouts (trees, fences, wire mesh) take their alpha as sample coverage; ?cuta2c=0 = the alpha
+  // test as before (always without MSAA). ?cutdbg=1: those pixels magenta where magnified, green where minified.
+  const CUT_A2C = SAMPLES > 1 && new URLSearchParams(location.search).get('cuta2c') !== '0';
+  if (CUT_A2C) code = code.replace('const CUT_A2C = false;', 'const CUT_A2C = true;');
+  if (new URLSearchParams(location.search).get('cutdbg') === '1') code = code.replace('const CUT_DBG = 0;', 'const CUT_DBG = 1;');
+  log(`[gpu] FAR1 cutouts: ${CUT_A2C ? 'alpha to coverage' : 'alpha test'}`);
   if (BLOOM) {
     for (const n of ['fs', 'fs_car', 'fs_glass', 'fs_mask', 'fs_wheel']) code = code.replace(`@fragment fn ${n}(i: VO) -> @location(0) vec4f {`, `fn ${n}_b(i: VO) -> vec4f {`);
     code += `
@@ -645,7 +815,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   const uboLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform', hasDynamicOffset: true } },
     { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } }] });
   // live tuning (gpu/tune.ts): written at every present
-  const tuneBuf = device.createBuffer({ size: 1024, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const tuneBuf = device.createBuffer({ size: 1280, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const tuneF = new Float32Array(24);
   const writeTune = () => {
     const t = tune;
@@ -694,7 +864,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     let p = pipes.get(key);
     if (p) return p;
     const cap = (key >> 12) & 1;
-    const a2c = !cap && SAMPLES > 1 && !!(key & (1 << 19));
+    const a2c = !cap && SAMPLES > 1 && !!(key & (1 << 19 | 1 << 20));
     const blend = cap ? capBlend(key) : a2c ? A2C_BLEND : key & (1 << 17) ? GLASS_BLEND : BLEND[key & 7], zcmp = (key >> 3) & 7, zwrite = (key >> 6) & 1, cull = (key >> 7) & 3, topo = (key >> 9) & 3, cw = (key >> 11) & 1;
     p = device.createRenderPipeline({
       layout: pipeLayout,
@@ -711,6 +881,10 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     pipes.set(key, p);
     return p;
   };
+  // FAR1: a world cutout (the uniform's hard = 1) drawn by the plain shader (no cube face, car page, mask, glass, rim or LANE1 bit)
+  // gets the coverage pipeline (bit 20); the shader's fs computes its coverage exactly then
+  const cutKey = (key: number, hard: number, cap: boolean) =>
+    CUT_A2C && !cap && hard > 0.5 && hard < 1.5 && !(key & (1 << 12 | 0x1F << 15)) ? key | 1 << 20 : key;
   const samplers = new Map<number, GPUSampler>();
   const sampler = (key: number) => {
     let s = samplers.get(key);
@@ -733,13 +907,21 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   const noPaint = device.createTexture({ size: [1, 1], format: 'rg8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const paintSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
   // pt: the texture whose paint map goes with it (the page itself, or the car page under the game's reflection pass)
-  const group = (t: T, key: number, pt: T | undefined) => {
-    const gk = key + (pt ? (pt === t ? 1 : 2) * 1024 : 0) + (pt && pt !== t ? 4096 * (pt.id ?? 0) : 0);
+  // own: binding 2 is pt's colour texture itself, not its paint map (NIGHT3's window maps, r_web.c night windows: bit 30 of the
+  // bind's second id). A group of t that holds another texture pt is cached under pt's id: crossIds, dropRefs.
+  const crossIds = new Set<number>();
+  const dropRefs = (id: number) => {
+    if (!crossIds.delete(id)) return;
+    for (const o of textures.values()) for (const k of [...o.groups.keys()]) if (k >= 4096 && Math.floor(k / 4096) === id) o.groups.delete(k);
+  };
+  const group = (t: T, key: number, pt: T | undefined, own = false) => {
+    const gk = key + (pt ? (own ? 3 : pt === t ? 1 : 2) * 1024 : 0) + (pt && pt !== t ? 4096 * (pt.id ?? 0) : 0);
     let g = t.groups.get(gk);
     if (!g) {
       g = device.createBindGroup({ layout: texLayout, entries: [{ binding: 0, resource: t.tex.createView() }, { binding: 1, resource: sampler(key) },
-        { binding: 2, resource: (pt?.paint ?? noPaint).createView() }, { binding: 3, resource: paintSampler }] });
+        { binding: 2, resource: (own && pt ? pt.tex : (pt?.paint ?? noPaint)).createView() }, { binding: 3, resource: paintSampler }] });
       t.groups.set(gk, g);
+      if (pt && pt !== t && pt.id) crossIds.add(pt.id);
     }
     return g;
   };
@@ -867,7 +1049,9 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     let present = false, draws = 0, verts = 0, ubos = 0;
     let read: { seq: number; x: number; y: number; w: number; h: number; px: number; done: number } | null = null;
     const toFree: GPUTexture[] = [];
-    let curTex: T = whiteT, curSampler = 0, bindDirty = true, pipeKey = -1, curPaint: T | undefined;
+    let curTex: T = whiteT, curSampler = 0, bindDirty = true, pipeKey = -1, curPaint: T | undefined, curOwn = false;
+    // FAR1: the pipeline is set at the draw, from the game's key (pipeKey) and the draw's cutout flag (the uniform's hard)
+    let setKey = -1, curHard = 0;
     let sc = [0, 0, lw, lh], scDirty = true, uboOff = 0;
     if (refit && frameStart && t0 >= refitAt) retarget(toFree);   // a resized window: between two frames
     const begin = () => {
@@ -882,7 +1066,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
       });
       pass.setVertexBuffer(0, vbuf);
       pass.setBindGroup(2, capFace >= 0 ? dummyCubeGroup : cubeGroup);
-      pipeKey = -1; bindDirty = true; scDirty = true;
+      setKey = -1; bindDirty = true; scDirty = true;
       return pass;
     };
     for (let i = 0; i < words;) {
@@ -899,6 +1083,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         case C.TEX_CREATE: {
           const id = cmd[i], w = cmd[i + 1], h = cmd[i + 2], levels = cmd[i + 3]; i += 4;
           const old = textures.get(id);
+          dropRefs(id);
           if (old) toFree.push(old.tex);
           if (old?.paint) toFree.push(old.paint);
           textures.set(id, { id, tex: device.createTexture({ size: [w, h], format: 'rgba8unorm', mipLevelCount: levels,
@@ -906,6 +1091,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
           break; }
         case C.TEX_DESTROY: {
           const id = cmd[i++], t = textures.get(id);
+          dropRefs(id);
           if (t) { toFree.push(t.tex); if (t.paint) toFree.push(t.paint); textures.delete(id); }
           break; }
         case C.TEX_WRITE: {
@@ -929,8 +1115,9 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
           break; }
         case C.TEX_GENMIPS: { const t = textures.get(cmd[i++]); if (t) genMips(t); break; }
         case C.SCISSOR: sc = [cmd[i], cmd[i + 1], cmd[i + 2], cmd[i + 3]]; i += 4; scDirty = true; break;
-        case C.PIPE: { const k = cmd[i++]; if (k !== pipeKey) { pipeKey = k; begin().setPipeline(pipeline(k)); } break; }
-        case C.BIND: { const id = cmd[i++]; curSampler = cmd[i++]; const pid = cmd[i++]; curTex = (id && textures.get(id)) || whiteT; curPaint = pid ? textures.get(pid) : undefined; bindDirty = true; break; }
+        case C.PIPE: pipeKey = cmd[i++]; break;
+        case C.BIND: { const id = cmd[i++]; curSampler = cmd[i++]; const pid = cmd[i++] & 0x7fffffff; curTex = (id && textures.get(id)) || whiteT;
+          curOwn = (pid & 0x40000000) !== 0; curPaint = pid ? textures.get(pid & 0x3fffffff) : undefined; bindDirty = true; break; }
         case C.UNIFORM: {
           if (ubos < UBO_SLOTS) {
             uboOff = ubos * UBO_ALIGN;
@@ -938,13 +1125,18 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
             ubos++;
             begin().setBindGroup(0, uboGroup, [uboOff]);
           }
+          curHard = cf[i + 10];
           i += 64;
           break; }
         // HEAD2: the other cars' boxes for the beams' shadows, after the tuning in the tune buffer (renderer T.nb, T.bx)
         case C.HEADBOX: queue.writeBuffer(tuneBuf, 96, cf, i, 4 + 192); i += 4 + 192; break;
+        // LAMP2: the other cars' lamps at night, after the boxes (renderer T.nl at 880, T.bl)
+        case C.BOTLAMP: queue.writeBuffer(tuneBuf, 880, cf, i, 4 + 72); i += 4 + 72; break;
         case C.DRAW: {
           const first = cmd[i++], count = cmd[i++], p = begin();
-          if (bindDirty) { p.setBindGroup(1, group(curTex, curSampler, curPaint)); bindDirty = false; }
+          const key = cutKey(pipeKey, curHard, capFace >= 0);
+          if (key !== setKey) { p.setPipeline(pipeline(key)); setKey = key; }
+          if (bindDirty) { p.setBindGroup(1, group(curTex, curSampler, curPaint, curOwn)); bindDirty = false; }
           if (scDirty) {
             const tw = capFace >= 0 ? CUBE_SIZE : W, th = capFace >= 0 ? CUBE_SIZE : H;
             const x0 = Math.max(0, Math.floor(sc[0] * tw / lw)), y0 = Math.max(0, Math.floor(sc[1] * th / lh));
@@ -958,7 +1150,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         case C.PRESENT: present = true; break;
         case C.TARGET: {
           if (pass) { (pass as GPURenderPassEncoder).end(); pass = null; }
-          capFace = cmd[i++] | 0; capClear = capFace >= 0; pipeKey = -1; scDirty = true;
+          capFace = cmd[i++] | 0; capClear = capFace >= 0; setKey = -1; scDirty = true;
           break; }
         case C.CUBE_MIPS: {
           const f = cmd[i++];

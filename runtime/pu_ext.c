@@ -54,17 +54,19 @@ static void names_load(void){
  * setup record 0x14, web/online/netgather.mjs RACE_MODES */
 #define RACE_MODE_TABLE 0x006C1F40u
 #define RACE_MODE_ID    900001u
-static const char *const k_race_modes[4] = { "Quick race", "Quick race + bots", "Career tournament", "Hot pursuit" };   /* 3: PUR-W */
-static uint32_t g_race_mode_text[4];
+#define RACE_MODES      5
+static const char *const k_race_modes[RACE_MODES] = { "Quick race", "Quick race + bots", "Career tournament", "Hot pursuit",
+                                                      "24 hours" };   /* 3: PUR-W, 4: LM2 (runtime/pu_lemans.c) */
+static uint32_t g_race_mode_text[RACE_MODES];
 void sub_004e06d0(CPU *restrict c){
     if (g_nnames < 0) names_load();
     if (!g_race_mode_text[0]){
-        for (uint32_t i = 0; i < 4; i++){
+        for (uint32_t i = 0; i < RACE_MODES; i++){
             MR32(RACE_MODE_TABLE + 4u * i) = RACE_MODE_ID + i;
             g_race_mode_text[i] = gheap_alloc(1, (uint32_t)strlen(k_race_modes[i]) + 1, 1);
             strcpy((char *)(g_mem + g_race_mode_text[i]), k_race_modes[i]);
         }
-        MR32(RACE_MODE_TABLE + 16u) = 0;
+        MR32(RACE_MODE_TABLE + 4u * RACE_MODES) = 0;
     }
     const uint32_t id = MR32(c->esp + 4);
     { uint32_t pur_string(CPU *c, uint32_t id);      /* PUR-W: "hot pursuit..." (runtime/pu_pur.c) */
@@ -74,7 +76,7 @@ void sub_004e06d0(CPU *restrict c){
       if (!t) t = pu_demo_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
-    if (id >= RACE_MODE_ID && id < RACE_MODE_ID + 4){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
+    if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
     /* ON1: MULTIPLAYER is the Online button now (nettest.c online_auto); its title on the lobby and the help line */
     { static uint32_t t_online, t_help;
       if (!t_online){ static const char a[] = "online", b[] = "Race other players online: quick races, with or without bots, and career tournaments";
@@ -175,8 +177,9 @@ static void wall_hit(void *ctx, const float normal[3], const float point[3], con
     float mag;
     memcpy(&mag, g_mem + car + 0x430, 4);
     if (mag < impact) memcpy(g_mem + car + 0x430, &impact, 4);
-    static unsigned hits;
-    if (++hits <= 5 || hits % 256 == 0) fprintf(stderr, "[hs] wall hit %u: car %08x impact %.1f\n", hits, car, impact);
+    static unsigned hits; static int all = -1;
+    if (all < 0) all = getenv("AITRACE") != NULL;      /* AI traces (runtime/ext/hs_ai.cpp) count every hit */
+    if (++hits <= 5 || hits % 256 == 0 || all) fprintf(stderr, "[hs] wall hit %u: car %08x impact %.1f\n", hits, car, impact);
     c->esp = sp;
 }
 static void wall_rebuild(void *ctx){
@@ -224,6 +227,7 @@ void sub_00498ff0(CPU *restrict c){
     sub_00498ff0_orig(c);
     const uint32_t eax = c->eax;
     hs_walls_step(g_mem + car, 0, &g);
+    hs_sand_step(g_mem + car);
     c->eax = eax;
 }
 
@@ -344,8 +348,10 @@ static void car_packet_vel(uint32_t car){
         memcpy(g_mem + car + 0x33C + i * 4, &v, 4);
     }
 }
+int pu_ghost_pair(uint32_t a, uint32_t b);
 void sub_004980d0(CPU *restrict c){
     const uint32_t a = MR32(c->esp + 4), b = MR32(c->esp + 8);
+    if (pu_ghost_pair(a, b)){ POP32(c->eip); return; }          /* GHOST1 (runtime/pu_ghost.c): a respawned car collides with nothing */
     const int ra = car_remote(a), rb = car_remote(b);
     uint8_t own_a[12], own_b[12];
     if (ra){ memcpy(own_a, g_mem + a + 0x33C, 12); car_packet_vel(a); }
@@ -538,6 +544,32 @@ void pu_race_camera_end(CPU *c){
         }
     }
     g_cam_prev = -1;
+}
+/* ---- MAP1: the minimap farther out (user 2026-12-18: a corner showed up too late). The minimap (HTrackMap, vt 005B3248,
+ * 00433690) is an orthographic view over the player's car (00433440); its line is the whole track (00432230), so a wider
+ * view shows more of it ahead and behind. The width Z comes from 0041E9C0 (the HUD layout's map level +44: 185, 322,
+ * 459 or 600, the follow mode at 600) and 00433440 scales the view by 1 / Z at 00433613 (the camera's height, 100.0
+ * pushed at 004334F2, and the view's +14 change nothing: tried). Hook 00433613: Z at [esp+64] x MAP_ZOOM (default 2.5,
+ * 1 = stock). ---- */
+static float map_zoom(void){
+    static float k = -1.0f;
+    if (k < 0.0f){ const char *e = getenv("MAP_ZOOM"); k = e && *e ? (float)atof(e) : 2.5f; if (!(k >= 0.25f && k <= 10.0f)) k = 1.0f;
+                   fprintf(stderr, "[map] MAP1 minimap width x %.2f, cars x %.2f\n", (double)k, sqrt((double)k)); }
+    return k;
+}
+/* the cars' marks (00433110, its 2nd argument: 20 in the follow mode, 60 over the whole track, 1 in HUD mode 3, x the car's
+ * size +3A8 / +3B0) would shrink with the view: x sqrt(MAP_ZOOM) keeps them about 2/3 of their old size (seen, not
+ * merged into one, user 2026-12-18). Hook 00433110 (its entry: [esp+8]) */
+void pu_map_cars(CPU *c){
+    const float k = map_zoom();
+    const int32_t n = (int32_t)MR32(c->esp + 8u);
+    if (k != 1.0f && n > 0 && n < 1000) MR32(c->esp + 8u) = (uint32_t)(int32_t)(n * sqrtf(k) + 0.5f);
+}
+void pu_map_zoom(CPU *c){
+    const float k = map_zoom();
+    float z; memcpy(&z, g_mem + c->esp + 0x64u, 4);
+    { static int n; if (getenv("MAPLOG") && n++ < 3) fprintf(stderr, "[map] width %g -> %g\n", (double)z, (double)(z * k)); }
+    if (z > 1.0f && z < 100000.0f){ z *= k; memcpy(g_mem + c->esp + 0x64u, &z, 4); }
 }
 /* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 3
  * (car's cycle 0,1,2,3) or 7 */
@@ -1161,7 +1193,14 @@ void sub_00425810(CPU *restrict c){
 #define TIMER_CATCH_UP 128
 static volatile int32_t g_tick_seq;
 static volatile uint32_t g_timer_gen;
-static uint64_t mono_us(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u; }
+static uint64_t real_mono_us(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u; }
+/* TIMESCALE=<k> (tests, the AI line work: the PC wrapper's [autotest] time_scale): the game's ticks come k times as fast */
+static uint64_t mono_us(void){
+    static double ts = -1.0; static uint64_t base;
+    if (ts < 0.0){ const char *e = getenv("TIMESCALE"); ts = e ? atof(e) : 1.0; if (!(ts >= 0.1 && ts <= 64.0)) ts = 1.0; base = real_mono_us(); }
+    const uint64_t t = real_mono_us();
+    return ts == 1.0 ? t : base + (uint64_t)((double)(t - base) * ts);
+}
 void sub_00564eb0(CPU *restrict c){ POP32(c->eip); c->esp += 0x14; }
 /* the guest lock is free while it waits; the last 2.5 ms on the clock, a sleep's wake-up is that coarse in a page's worker */
 static void timer_wait_until(uint64_t due, uint32_t mine){
@@ -1513,6 +1552,69 @@ void sub_005b0730(CPU *restrict c){
     POP32(c->eip);
 }
 
+/* ---- RES1: the Race Summary (vtable 005B2E60, refresh 0042C110) fills the row place-1 for places 1..8 only, by
+ * 0042C210(racer, race time +CD8, best lap +CFC, row); its table (+120h) has 6 columns of 32-byte cells (0042F080:
+ * table + 4 + (row * 6 + column) * 32) and highlights the player's place through the table's vtable +8 (the place
+ * +CD4, 1-based). A player who finished 9th or lower was not listed (user 2026-12-15): the player now takes the 8th
+ * row with their own place in it ("12th"). Network races (mode 3) list the network players and are left alone. ---- */
+void sub_0042c110_orig(CPU *);
+static void summary_no_lap(uint32_t table, uint32_t row){
+    for (uint32_t col = 2; col < 6u; col++){
+        char *t = (char *)g_mem + table + 4u + (row * 6u + col) * 32u;
+        if (!strcmp(t, "26:02.48") || !strcmp(t, "00:00.00")) memcpy(t, "--:--.--", 9);
+    }
+}
+void sub_0042c110(CPU *restrict c){
+    const uint32_t self = c->ecx;
+    sub_0042c110_orig(c);
+    const uint32_t me = MR32(0x0065741Cu), keep = c->eax, keep_d = c->edx, table = MR32(self + 0x120u);
+    /* a racer with no lap done: the stock "no lap" values (26:02.48 = 99999 ticks for a bot, 00:00.00 for the player)
+     * read as lap times; such a time cell (columns 2-5) shows --:--.-- instead */
+    for (uint32_t row = 0; table && row < 8u; row++) summary_no_lap(table, row);
+    if (MR32(0x006573E8u) == 3u || me >= 32u || MR32(0x005E8AE8u) <= me) return;
+    const uint32_t car = MR32(0x006CE480u + 4u * me);
+    if (!car || !table) return;
+    const int32_t place = (int32_t)MR32(car + 0xCD4u);
+    if (place <= 8 || place > 99) return;
+    const uint32_t args[4] = { me, MR32(car + 0xCD8u), MR32(car + 0xCFCu), 7u };
+    guest_call(c, 0x0042C210u, self, args, 4);
+    summary_no_lap(table, 7u);
+    const int r = place % 100;
+    const char *suf = (r >= 11 && r <= 13) ? "th" : r % 10 == 1 ? "st" : r % 10 == 2 ? "nd" : r % 10 == 3 ? "rd" : "th";
+    char t[16]; const int n = snprintf(t, sizeof t, "%d%s", place, suf);
+    const uint32_t cell = table + 4u + (7u * 6u + 0u) * 32u;
+    for (int i = 0; i <= n; i++) MR8(cell + (uint32_t)i) = (uint8_t)t[i];
+    const uint32_t row = 8u;
+    guest_call(c, MR32(MR32(table) + 8u), table, &row, 1);
+    c->eax = keep; c->edx = keep_d;
+    static int said;
+    if (said != place){ said = place; fprintf(stderr, "[res] Race Summary: the player finished %s, shown in the 8th row\n", t); }
+}
+
+/* ---- SPK1: the announcer's phrase pick 004A8E60(?, event, value) -> the flat phrase index (oneshots.txt order) that
+ * 004A93C0 plays. LM_SPEECHLOG=1 logs every pick. ---- */
+void sub_004a8e60_orig(CPU *);
+void sub_004a8e60(CPU *restrict c){
+    const uint32_t a1 = MR32(c->esp + 4u), ev = MR32(c->esp + 8u), val = MR32(c->esp + 12u);
+    sub_004a8e60_orig(c);
+    static int log = -1;
+    if (log < 0) log = getenv("LM_SPEECHLOG") != NULL;
+    if (log) fprintf(stderr, "[spk] pick: arg1 %u event %u value %d -> phrase %u (mode %u, game type %u)\n", a1, ev, (int)val,
+                     c->eax, MR32(0x006573E8u), MR32(0x006577D8u));
+}
+
+/* SPK1: 004A9C10(bank, phrase, ...) plays a phrase; LM_SPEECHLOG=1 logs it with its caller */
+void sub_004a9c10_orig(CPU *);
+void sub_004a9c10(CPU *restrict c){
+    static int log = -1;
+    if (log < 0) log = getenv("LM_SPEECHLOG") != NULL;
+    if (log) fprintf(stderr, "[spk] play: from %08X args %u %u %u %u (race mode %u, place %d)\n", MR32(c->esp), MR32(c->esp + 4u),
+                     MR32(c->esp + 8u), MR32(c->esp + 12u), MR32(c->esp + 16u), MR32(0x006573E8u),
+                     MR32(0x0065741Cu) < 32u && MR32(0x006CE480u + 4u * MR32(0x0065741Cu))
+                         ? (int)MR32(MR32(0x006CE480u + 4u * MR32(0x0065741Cu)) + 0xB48u) : -1);
+    sub_004a9c10_orig(c);
+}
+
 /* ---- TRK2-4/5: the track table (004FAE20) reads <save dir>\nfs5.trk, which the game copied from FEData\Data\nfs5.trk
  * the first time and never again. Profiles made before a roster change keep its old order and the old records (all
  * converted tracks once carried monaco1's ladder). After the stock load the table is rebuilt in the data file's order:
@@ -1558,9 +1660,23 @@ void sub_004fae20(CPU *restrict c){
         uint8_t places[2 * TRK_PLACES][TRK_PLACE]; int np = 0;
         for (int k = 0; k < TRK_PLACES; k++){
             const uint8_t *sp = s + TRK_REC_AT + k * TRK_PLACE;
-            const int stale = monaco && *(const uint32_t *)(d + 4) >= 0x2000u && memcmp(d, monaco, 4)
-                              && !memcmp(sp, monaco + TRK_REC_AT + k * TRK_PLACE, TRK_PLACE);
-            memcpy(places[np++], stale ? d + TRK_REC_AT + k * TRK_PLACE : sp, TRK_PLACE);
+            /* LM1: a 24-hours race wrote a best lap of 00:00.01 (garbage past the 8 lap slots) into the lap records
+             * (user 2026-12-15); no track has a lap under 23 s (1500 of the table's 1/64 s; the shortest stock place
+             * is monaco5's 3999 = 1:02.48), so such a place
+             * takes the data file's place back as well */
+            const uint32_t st = *(const uint32_t *)(sp + TRK_TIME);
+            int stale = (st && st < 1500u) || (monaco && *(const uint32_t *)(d + 4) >= 0x2000u && memcmp(d, monaco, 4)
+                        && !memcmp(sp, monaco + TRK_REC_AT + k * TRK_PLACE, TRK_PLACE));
+            const uint8_t *src = stale ? d + TRK_REC_AT + k * TRK_PLACE : sp;
+            /* TRK6 (2026-12-15): TRK2-5 wrote the converted tracks' ladders in 1/100 s, the times are 1/64 s ticks; a place
+             * still holding such an old ladder entry (every byte but the time equal to a data place, the time = that
+             * place's x 100/64) takes the data file's place */
+            for (int j = 0; !stale && *(const uint32_t *)(d + 4) >= 0x2000u && j < TRK_PLACES; j++){
+                const uint8_t *dp = d + TRK_REC_AT + j * TRK_PLACE;
+                const uint32_t dt = *(const uint32_t *)(dp + TRK_TIME), was = (uint32_t)((dt * 100u + 32u) / 64u);
+                if (dt && !memcmp(sp, dp, TRK_TIME) && st + 2u >= was && st <= was + 2u){ stale = 1; src = dp; }
+            }
+            memcpy(places[np++], src, TRK_PLACE);
             if (stale) fresh++; else kept++;
         }
         qsort(places, (size_t)np, TRK_PLACE, place_cmp);
@@ -1571,7 +1687,7 @@ void sub_004fae20(CPU *restrict c){
     if (!tab || ns < nd) dst = gheap_alloc(1, nd * TRK_STRIDE, 1);
     memcpy(g_mem + dst, out, (size_t)nd * TRK_STRIDE);
     MR32(TRK_TABLE) = dst; MR32(TRK_TABLE2) = dst; MR32(TRK_COUNT) = nd;
-    fprintf(stderr, "[trk] save copy %u tracks -> %u in the data order (%d moved), records: %d places kept, %d stale monaco1 places replaced\n",
+    fprintf(stderr, "[trk] save copy %u tracks -> %u in the data order (%d moved), records: %d places kept, %d stale places replaced\n",
             ns, nd, moved, kept, fresh);
     free(out); free(data);
 }

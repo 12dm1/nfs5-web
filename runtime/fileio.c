@@ -521,6 +521,7 @@ void guest_wait_begin(void); void guest_wait_end(void);
 #else
 #define HOST_UNLOCKED(stmt) do { stmt; } while (0)
 #endif
+int pu_file_redirect(const char *win, char *out, size_t outsz) __attribute__((weak));
 int fileio_call(CPU *c, const char *n, uint32_t *out){
     uint32_t r = 0;
     if (!strcmp(n,"CreateFileA")){
@@ -530,9 +531,13 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
         if (disp==2 /*CREATE_ALWAYS*/ || disp==1 /*CREATE_NEW*/) flags=O_RDWR|O_CREAT|O_TRUNC;
         else if (disp==4 /*OPEN_ALWAYS*/) flags=O_RDWR|O_CREAT;
         else flags = (access & 0x40000000u) ? O_RDWR : O_RDONLY;
+        /* a read the runtime sends to another game file (pu_night.c: the day sky of a night track in a "24 hours" race) */
+        const char *gpath = GS(pn);
+        char rdbuf[300];
+        if (flags == O_RDONLY && pu_file_redirect && pu_file_redirect(gpath, rdbuf, sizeof rdbuf)) gpath = rdbuf;
 #ifdef GF_CACHE
         if (flags == O_RDONLY && !g_open_wr){
-            int i = gf_find(GS(pn));
+            int i = gf_find(gpath);
             if (i >= 0){
                 int fd = gf_fd_take(i);
                 if (fd >= 0) g_gf_fds++;
@@ -554,11 +559,24 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
             static const char *const dn[] = { "?", "CREATE_NEW", "CREATE_ALWAYS", "OPEN_EXISTING",
                                               "OPEN_ALWAYS", "TRUNCATE_EXISTING" };
             char op[64];
-            ok = resolve_w(GS(pn), real, sizeof real);
+            ok = resolve_w(gpath, real, sizeof real);
             snprintf(op, sizeof op, "CreateFileA(%s, 0x%08x)", disp < 6 ? dn[disp] : "?", access);
-            wblock = !write_allowed(op, GS(pn), real);
-            if (!wblock && !(flags & O_TRUNC)) copy_up(GS(pn), real);
-        } else HOST_UNLOCKED(ok = resolve(GS(pn), real, sizeof real));   /* a stat per folder, ~5 ms each while the I/O worker loads */
+            wblock = !write_allowed(op, gpath, real);
+            if (!wblock && !(flags & O_TRUNC)) copy_up(gpath, real);
+        } else HOST_UNLOCKED(ok = resolve(gpath, real, sizeof real));   /* a stat per folder, ~5 ms each while the I/O worker loads */
+        /* LSPVAR=<name> (tests, the AI line work): a track's forward racing line "...\racer\work\<track>0.lsp" is read from
+         * "...\racer\work\linevar\<name>.lsp" when that exists, so runs side by side drive different lines */
+        { static const char *lv = (const char *)1; if (lv == (const char *)1) lv = getenv("LSPVAR");
+          if (lv && *lv && !(flags & O_CREAT)){
+              const char *bn = strrchr(gpath, '\\'); bn = bn ? bn + 1 : gpath;
+              const size_t bl = strlen(bn);
+              if (bl > 5 && !strcasecmp(bn + bl - 5, "0.lsp") && bn - gpath < 900){
+                  char g2[1024], r2[1024]; int ok2 = 0;
+                  snprintf(g2, sizeof g2, "%.*slinevar\\%s.lsp", (int)(bn - gpath), gpath, lv);
+                  HOST_UNLOCKED(ok2 = resolve(g2, r2, sizeof r2));
+                  fprintf(stderr, "  [file] LSPVAR: \"%s\" -> \"%s\" %s\n", gpath, g2, ok2 ? "OPEN" : "missing, the stock line");
+                  if (ok2){ snprintf(real, sizeof real, "%s", r2); ok = 1; }
+              } } }
         if ((flags & O_CREAT) && !wblock) mkparents(real);
         /* Language suffix fallback: this version has the "_fr.vp6" suffix
          * built into the movie path, but the folder holds "_en" files.  If
@@ -639,10 +657,10 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
             } }
         { static int shown=0; if ((getenv("VERBOSE")||getenv("FILELIST")) && (shown<200 || getenv("FILELISTALL") || flags != O_RDONLY)){ shown++;
             fprintf(stderr,"  [file] CreateFileA(\"%s\") -> \"%s\"  %s\n",
-                    GS(pn), real, fd>=0?"OPEN":"FAILED"); } }
+                    gpath, real, fd>=0?"OPEN":"FAILED"); } }
         if (fd<0){ g_file_fail++; r=INVALID_HANDLE; set_err(c, wblock ? 5u : errno_to_win(errno));
             fprintf(stderr,"  [file] CANNOT OPEN: \"%s\" -> \"%s\" (disp=%u access=0x%x)\n",
-                    GS(pn), real, disp, access); }
+                    gpath, real, disp, access); }
         else {
             uint32_t h=fh_new();
             if(!h){ close(fd); r=INVALID_HANDLE; }
@@ -659,7 +677,7 @@ int fileio_call(CPU *c, const char *n, uint32_t *out){
                        !(ext && (!strcasecmp(ext,".vp6") || !strcasecmp(ext,".vp8") || !strcasecmp(ext,".bik") ||
                                  !strcasecmp(ext,".mpg") || !strcasecmp(ext,".ivf") || !strcasecmp(ext,".webm"))) &&
                        fstat(fd, &st) == 0 && S_ISREG(st.st_mode)){
-                       int i = gf_add(GS(pn), real, (int64_t)st.st_size);
+                       int i = gf_add(gpath, real, (int64_t)st.st_size);
                        if (i >= 0){ f->gf = i + 1; f->gf_gen = g_gf_gen; f->size = (int64_t)st.st_size; }
                    }
 #endif

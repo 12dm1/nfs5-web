@@ -21,6 +21,7 @@ void sub_004b4b80_orig(CPU *);
 void sub_0048d6a0_orig(CPU *);
 void pur_net_build(CPU *c); void pur_net_send(CPU *c, uint32_t link); void pur_net_fed(CPU *c, uint32_t car);   /* PUR-W, pu_pur.c */
 void pur_net_flags(CPU *c, uint32_t buf);
+void pu_ghost_mark(uint32_t buf, uint32_t car);                  /* GHOST1, pu_ghost.c */
 
 #define COMMS     0x00628C70u
 #define CARS      CARS_L_CARS      /* CARS1: moved (pu_cars.h) */
@@ -70,9 +71,14 @@ static void lamps_take(uint32_t car, uint8_t b){
 void sub_0055d4d0(CPU *restrict c){
     const uint32_t link = MR32(c->esp + 4), buf = MR32(c->esp + 8), len = MR32(c->esp + 12);
     if (!g_in_send && len == 0x28 && buf && MR8(buf) == 0xBE){
+        const uint32_t k = MR32(COMMS), mine = MR32(MYCAR);
+        const int own = k && MR8(buf + 1) == (uint8_t)MR32(k + 0xDC) && mine < CARS_MAX;
+        if (own) MR8(buf + 2) = 0;                               /* GHOST1: the stock code leaves header bytes 2..3 unset */
         pur_net_flags(c, buf);                                   /* PUR-W: a player cop's siren */
-        const uint32_t k = MR32(COMMS), mine = MR32(MYCAR);      /* LAMP-NET: the own car's lamps */
-        if (k && MR8(buf + 1) == (uint8_t)MR32(k + 0xDC) && mine < CARS_MAX) lamps_put(buf + 4, MR32(CARS + 4u * mine));
+        if (own){
+            lamps_put(buf + 4, MR32(CARS + 4u * mine));          /* LAMP-NET: the own car's lamps */
+            pu_ghost_mark(buf, MR32(CARS + 4u * mine));          /* GHOST1 (runtime/pu_ghost.c): a respawned car is a ghost */
+        }
     }
     sub_0055d4d0_orig(c);
     if (g_in_send || len != 0x28 || !buf || MR8(buf) != 0xBE) return;
@@ -100,6 +106,7 @@ void sub_0055d4d0(CPU *restrict c){
         MR8(g_pkt) = 0xBE; MR8(g_pkt + 1) = (uint8_t)slot;
         { const uint32_t a[2] = { g_pkt + 4, car }; call_guest(c, BUILD_CAR_STATE, 2, a); }
         lamps_put(g_pkt + 4, car);                               /* LAMP-NET: a bot's lamps (night races) */
+        pu_ghost_mark(g_pkt, car);                               /* GHOST1 */
         { const uint32_t a[3] = { link, g_pkt, 0x28 }; call_guest(c, SEND, 3, a); }
         if ((g_packets++ & 1023) == 0) fprintf(stderr, "[bots] %u car state packets sent (slot %d)\n", g_packets, slot);
     }

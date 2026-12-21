@@ -160,7 +160,12 @@ uint64_t host_us(void){
      * clock unless VCLOCK=frame (WEB2 decides whether PU needs the virtual one). */
     { static int wall = -1;
       if (wall < 0){ const char *e = getenv("VCLOCK"); wall = !(e && !strcmp(e, "frame")); }
-      if (wall){ static uint64_t t0; uint64_t t = real_us(); if (!t0) t0 = t; return t - t0 + 1000000ull; } }
+      /* TIMESCALE=<k> (tests, the AI line work): the wall clock runs k times as fast, the game simulates k seconds a second
+       * (the PC wrapper's [autotest] time_scale) */
+      static double ts = -1.0;
+      if (ts < 0.0){ const char *e = getenv("TIMESCALE"); ts = e ? atof(e) : 1.0; if (!(ts >= 0.1 && ts <= 64.0)) ts = 1.0; }
+      if (wall){ static uint64_t t0; uint64_t t = real_us(); if (!t0) t0 = t;
+                 return (ts == 1.0 ? t - t0 : (uint64_t)((double)(t - t0) * ts)) + 1000000ull; } }
     uint64_t base = atomic_load(&g_vclock_base);
     uint64_t rb   = atomic_load(&g_real_base);
     uint64_t now  = real_us();

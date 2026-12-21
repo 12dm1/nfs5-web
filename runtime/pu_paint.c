@@ -428,7 +428,8 @@ int pu_head_frame(float *o){
     o[6] = up[1] * f[2] - up[2] * f[1]; o[7] = up[2] * f[0] - up[0] * f[2]; o[8] = up[0] * f[1] - up[1] * f[0];
     /* the night: the game's own flag (00628A28, the time variant of the track spec: its headlights on; the night Landstrasse 1, day
      * tracks 0). The sky's ambient tells no night from a shaded day track (night Landstrasse 0.09..0.68, day Normandie 0.18..0.43). */
-    const float dark = MR32(0x00628A28u) ? 1.0f : 0.0f;
+    float dark = MR32(0x00628A28u) ? 1.0f : 0.0f;
+    { extern float lm_night(void); const float lm = lm_night(); if (lm > dark) dark = lm; }   /* LM1 endurance: the night of the hour */
     static int lg = -1; if (lg < 0){ const char *e = getenv("HEADLOG"); lg = e && *e == '1'; }
     if (lg){ static int k; if (++k % 600 == 0) fprintf(stderr, "[head] night %d axle %.1f %.1f %.1f right %.2f %.2f %.2f\n",
                                                      (int)dark, o[0], o[1], o[2], o[6], o[7], o[8]); }
@@ -486,7 +487,7 @@ int pu_head_boxes(float *out, int max){
         #undef PL
         if (o[2] < -4.0f || o[2] > 120.0f || fabsf(o[0]) > 0.9f * o[2] + 8.0f) continue;
         o[3] = 0.78f; o[7] = 0.5f * (y1 - y0); o[11] = 0.5f * (z1 - z0);
-        int bad = 0; for (int a = 0; a < 12; a++) if (!(o[a] == o[a]) || fabsf(o[a]) > 1e5f) bad = 1;
+        int bad = 0; for (int a = 0; a < 11; a++) if (!(o[a] == o[a]) || fabsf(o[a]) > 1e5f) bad = 1;   /* o[11]: the colour, 24 bits */
         if (!bad) k++;
     }
     { static int lg = -1; if (lg < 0){ const char *e = getenv("HEADLOG"); lg = e && *e == '1'; }
@@ -494,6 +495,169 @@ int pu_head_boxes(float *out, int max){
           for (int j = 0; j < k && j < 3; j++) fprintf(stderr, "  (%.1f %.1f %.1f | %.2f %.2f %.2f)", out[12 * j], out[12 * j + 1], out[12 * j + 2], out[12 * j + 3], out[12 * j + 7], out[12 * j + 11]);
           fprintf(stderr, "\n"); } } }
     return k;
+}
+
+/* LAMP2: the other cars' headlights on the track, one cheap pool each (renderer.ts botLamps). Only at night (the dark of
+ * pu_head_frame); only the cars whose lamp bytes are set: the R3DCar [+2D4] bytes the game itself keeps (switched on and not broken,
+ * pu_head_frame). The nearest `max` within 90 m of the player, in the player's car frame. 12 floats each:
+ *   - the lamps' middle (3), then the lamps that work (2 or 1);
+ *   - forward (3), then the night;
+ *   - up (3), then 0.
+ * With one lamp left, the pool moves to that lamp's side. BOTLAMPS=0 turns it off.
+ * BOTDMG=<panel> (test): every other car's damage panel at 100 (0 front-left, 1 front, 2 front-right).
+ * BOTLAMPTEST=<m> (test, LAMP3): one more pair of lamps m metres behind the player's front axle, 0.6 m to the right. Count. */
+/* LAMPCOL: a car's own headlight colour, 0xRRGGBB (0 = not found): the glow colour of its first headlight record (the 996 a cold
+ * xenon, the old cars warm). The glow drawer 0043D800 (LOD 1, R3DCar [+B0][0]: +C the entries, 0x54 bytes, +10 their count) finds
+ * each entry's record through the iterator at entry+38 (0043CD50) every frame, the camera's view or not, and leaves its object
+ * there: 0043C6D0 gives the record holder (type 5 = a lamp), the record at +8: +40 the glow's colour (ARGB), +4C the kind
+ * (0 a headlight, 1 a red lamp). Kept per car, the models do not change in a race. LAMPCOL=0 off. */
+static uint32_t lamp_col(uint32_t car){
+    static int on = -1; if (on < 0){ const char *e = getenv("LAMPCOL"); on = !(e && *e == '0'); }
+    static uint32_t kc[CARS_MAX + 8], kv[CARS_MAX + 8];
+    if (!on || !head_ptr(car)) return 0;
+    const uint32_t r3d = MR32(car + 0x74Cu);
+    if (!head_ptr(r3d)) return 0;
+    const unsigned slot = (car >> 4) % (CARS_MAX + 8);
+    if (kc[slot] == r3d && kv[slot]) return kv[slot];
+    const uint32_t lods = MR32(r3d + 0xB0u), fx = head_ptr(lods) ? MR32(lods) : 0;
+    if (!head_ptr(fx) || MR32(fx) != 0x005B36ACu) return 0;
+    const uint32_t ents = MR32(fx + 0xCu), cnt = MR32(fx + 0x10u);
+    if (!head_ptr(ents) || cnt > 512u) return 0;
+    uint32_t col = 0, h0 = 0;
+    for (uint32_t k = 0; k < cnt && !h0; k++){
+        const uint32_t e = ents + 0x54u * k, x = MR32(e + 0x38u);
+        if (!head_ptr(x)) continue;
+        for (uint32_t j = 1; j <= 8 && !h0; j++){
+            const uint32_t nd = x - 16u * j;
+            const uint32_t h = (MR8(nd + 4u) & 2u) ? nd + MR32(nd + 0xCu) : MR32(nd + 0xCu);
+            if (head_ptr(h) && MR32(h) == 5u) h0 = h;
+        }
+    }
+    if (h0){
+        /* the model's lamp records: one array, 0x60 bytes each (8 bytes of header, then the record: +0 the position, the front at -z,
+         * +10 / +20 the glow's half axes, +40 its colour, +4C the kind). The headlight: the biggest kind-0 glow ahead of the front
+         * axle (z < -1) that is not amber (the side repeaters are kind 0 too); a tie (the 996 has a warm and a xenon one of the same
+         * size) goes to the one that is not the stock warm fff2a8. */
+        uint32_t r = h0; for (int m = 0; m < 64 && head_ptr(r - 0x60u) && MR32(r - 0x60u) == 5u; m++) r -= 0x60u;
+        float best = 0.0f;
+        for (int m = 0; m < 64 && head_ptr(r) && MR32(r) == 5u; m++, r += 0x60u){
+            const uint32_t q = r + 8u, cc = MR32(q + 0x40u) & 0xFFFFFFu;
+            if (MR8(q + 0x4Cu) != 0u || !(MRF32(q + 8u) < -1.0f) || fabsf(MRF32(q)) < 0.05f) continue;
+            if ((float)((cc >> 8) & 255u) < 0.8f * (float)(cc >> 16)) continue;          /* amber */
+            const float ax = MRF32(q + 16u), ay = MRF32(q + 20u), az = MRF32(q + 24u), bx = MRF32(q + 32u), by = MRF32(q + 36u), bz = MRF32(q + 40u);
+            const float sz = sqrtf((ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz));
+            if (sz > best * 1.05f || (sz > best * 0.95f && col == 0xFFF2A8u && cc != 0xFFF2A8u)){ if (sz > best) best = sz; col = cc; }
+        }
+    }
+    { static int dl = -1, nl; if (dl < 0){ const char *ev = getenv("LAMPCOLLOG"); dl = ev && *ev == '1'; }
+      if (dl && nl < 40 && col){ nl++; fprintf(stderr, "[lampcol] car %08x me %d r3d %08x col %06x h0 %08x:", car, car == MR32(CARS_L_RACER + 4u * MR32(0x0065741Cu)), r3d, col, h0);
+          if (h0){ uint32_t r = h0; while (head_ptr(r - 0x60u) && MR32(r - 0x60u) == 5u) r -= 0x60u;
+              for (int m = 0; m < 64 && MR32(r) == 5u; m++, r += 0x60u) if (MR8(r + 8u + 0x4Cu) == 0u && MRF32(r + 16u) < -1.0f)
+                  fprintf(stderr, " %06x@%.2f", MR32(r + 8u + 0x40u) & 0xFFFFFFu, MRF32(r + 8u)); }
+          fprintf(stderr, "\n"); } }
+    if (col){ kc[slot] = r3d; kv[slot] = col; }
+    return col;
+}
+uint32_t pu_lamp_col_me(void){
+    static long tc = -2; if (tc == -2){ const char *e = getenv("LAMPCOLTEST"); tc = e && *e ? strtol(e, NULL, 16) : -1; }   /* test: the player's colour */
+    if (tc >= 0) return (uint32_t)tc;
+    const uint32_t n = MR32(CARS_N_RACERS), me = MR32(0x0065741Cu);
+    if (MR32(0x0065B928u) || !n || me >= n || me >= CARS_MAX) return 0;
+    return lamp_col(MR32(CARS_L_RACER + 4u * me));
+}
+/* PATHREC=1: the player's path for the AI line (the PC tool _mod/tools/atmo_editor/ai_record.py make, AI6): rows of the PC
+ * wrapper's race trace (race_trace.cpp: "# race track=<name>" at a race's start, then "S,tick,car,slice,x,y,z,kmh,stopped,surface,
+ * up_y,fx,fz,vx,vz,throttle,brake,steer,target" every 2nd tick), car 0 = the player, each line prefixed "[pathrec] ". With log=1
+ * the lines reach the server's stdout; web/tools/pathrec_collect.mjs cuts them into a recording. */
+void pu_pathrec(void){
+    static int on = -1; if (on < 0){ const char *e = getenv("PATHREC"); on = e ? atoi(e) : 0; }
+    if (on <= 0) return;
+    static uint32_t last_tick, races;
+    static int in_race;
+    if (MR32(0x0065B928u)){ in_race = 0; return; }
+    const uint32_t n = MR32(CARS_N_RACERS), me = MR32(0x0065741Cu);
+    if (!n || me >= n || me >= CARS_MAX){ in_race = 0; return; }
+    const uint32_t tick = MR32(0x00606AC4u);
+    if (!in_race || tick < last_tick){
+        in_race = 1; races++;
+        fprintf(stderr, "[pathrec] # race %u track=%s cars=%u\n", races, (const char *)(g_mem + 0x00628940u), on >= 2 ? n : 1u);
+    }
+    if (tick == last_tick || (tick & 1u)){ last_tick = tick; return; }
+    last_tick = tick;
+    /* PATHREC=1 the player as car 0; PATHREC=2 every racer by its index (the player's own too) */
+    for (uint32_t i = 0; i < n && i < CARS_MAX; i++){
+        if (on < 2 && i != me) continue;
+        const uint32_t car = MR32(CARS_L_RACER + 4u * i);
+        if (!head_ptr(car)) continue;
+        const float v = MRF32(car + 0x35Cu), fx = MRF32(car + 0x37Cu), fz = MRF32(car + 0x384u);
+        fprintf(stderr, "[pathrec] S,%u,%u,%d,%.3f,%.3f,%.3f,%.2f,0,0,1,%.4f,%.4f,%.3f,%.3f,0,0,0,0\n", tick, on >= 2 ? i : 0u,
+                (int)*(int16_t *)(g_mem + car + 8u), MRF32(car + 0x330u), MRF32(car + 0x334u), MRF32(car + 0x338u), fabsf(v) * 3.6f,
+                fx, fz, fx * v, fz * v);
+    }
+}
+
+#define BL_FAR 220.0f      /* the farthest car whose lamps light the road (its beam reaches ~130 m on) */
+int pu_bot_lamps(float *out, int max){
+    static int on = -1; if (on < 0){ const char *e = getenv("BOTLAMPS"); on = !(e && *e == '0'); }
+    static int tp = -2; if (tp == -2){ const char *e = getenv("BOTDMG"); tp = e ? atoi(e) : -1; }
+    float h[16];
+    if (!on || max <= 0 || !pu_head_frame(h) || h[12] < 0.02f) return 0;
+    const uint32_t me = MR32(CARS_L_RACER + 4u * MR32(0x0065741Cu));
+    int n = (int)MR32(CARS_N_CARS), k = 0, seen = 0; if (n > CARS_MAX) n = CARS_MAX;
+    float lst[CARS_MAX][12], dist[CARS_MAX];
+    for (int i = 0; i < n; i++){
+        const uint32_t car = MR32(CARS_L_CARS + 4u * (uint32_t)i);
+        if (!head_ptr(car) || car == me) continue;
+        if (tp >= 0 && tp < 9 && MR32(0x00606AC4u) > 200){ const float full = 100.0f; memcpy(g_mem + car + 0x4E4 + 4 * tp, &full, 4); }
+        const uint32_t r3d = MR32(car + 0x74Cu), lb = head_ptr(r3d) ? MR32(r3d + 0x2D4u) : 0;
+        if (!head_ptr(lb)) continue;
+        seen++;
+        const int l = g_mem[lb] != 0, r = g_mem[lb + 1] != 0;
+        if (!l && !r) continue;
+        float p[3], m[9], fr[3], re[3];
+        memcpy(p, g_mem + car + 0x330, 12); memcpy(m, g_mem + car + 0x364, 36);   /* rows: right, up, forward */
+        axle_local(car, fr, re);
+        const float loc[3] = { l && r ? 0.0f : r ? 0.7f : -0.7f, fr[1] + 0.25f, fr[2] + 0.75f };
+        float w[3];
+        for (int a = 0; a < 3; a++) w[a] = p[a] + m[a] * loc[0] + m[3 + a] * loc[1] + m[6 + a] * loc[2] - h[a];
+        float *o = lst[k];
+        #define PL(v, o) do { (o)[0] = (v)[0] * h[6] + (v)[1] * h[7] + (v)[2] * h[8]; (o)[1] = (v)[0] * h[9] + (v)[1] * h[10] + (v)[2] * h[11]; \
+                              (o)[2] = (v)[0] * h[3] + (v)[1] * h[4] + (v)[2] * h[5]; } while (0)
+        PL(w, o); PL(m + 6, o + 4); PL(m + 3, o + 8);
+        #undef PL
+        const float d = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        if (!(d < BL_FAR)) continue;
+        /* fades out over the last 50 m: a car coming into range brings its pool in softly */
+        const float fade = d < BL_FAR - 50.0f ? 1.0f : (BL_FAR - d) / 50.0f;
+        o[3] = (float)(l + r) * fade; o[7] = h[12]; o[11] = (float)lamp_col(car);   /* 24 bits: exact in a float */
+        int bad = 0; for (int a = 0; a < 11; a++) if (!(o[a] == o[a]) || fabsf(o[a]) > 1e5f) bad = 1;   /* o[11]: the colour, 24 bits */
+        if (!bad) dist[k++] = d;
+    }
+    { static float tb = -1.0f; if (tb < 0.0f){ const char *e = getenv("BOTLAMPTEST"); tb = e ? (float)atof(e) : 0.0f; if (!(tb > 0.0f)) tb = 0.0f; }
+      if (tb > 0.0f && k < CARS_MAX){ const float o[12] = { 0.6f, 0.25f, -tb, 2.0f, 0.0f, 0.0f, 1.0f, h[12], 0.0f, 1.0f, 0.0f, 0.0f };
+                                      memcpy(lst[k], o, sizeof o); dist[k++] = tb; } }
+    /* the nearest first; of the first picks at most 4 ahead of the player and 2 behind (a pack on one side would take every
+     * slot), then the rest by distance into what is left */
+    int c = 0, ahead = 0, behind = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int at = c; c < max && at < k; at++){
+            int b = -1;
+            for (int j = c; j < k; j++){
+                if (pass == 0 && (lst[j][2] >= 0.0f ? ahead >= 4 : behind >= 2)) continue;
+                if (b < 0 || dist[j] < dist[b]) b = j;
+            }
+            if (b < 0) break;
+            if (b != c){ float t[12]; memcpy(t, lst[c], sizeof t); memcpy(lst[c], lst[b], sizeof t); memcpy(lst[b], t, sizeof t);
+                         const float td = dist[c]; dist[c] = dist[b]; dist[b] = td; }
+            if (lst[c][2] >= 0.0f) ahead++; else behind++;
+            memcpy(out + 12 * c, lst[c], sizeof lst[c]);
+            c++;
+        }
+    { static int lg = -1; if (lg < 0){ const char *e = getenv("HEADLOG"); lg = e && *e == '1'; }
+      if (lg){ static int kk; if (++kk % 600 == 0){ fprintf(stderr, "[head] bot lamps %d of %d cars with lamp bytes (night %.2f) my lamps %06x", c, seen, h[12], pu_lamp_col_me());
+          for (int j = 0; j < c && j < 4; j++) fprintf(stderr, "  (%.1f %.1f %.1f k %.1f col %06x)", out[12 * j], out[12 * j + 1], out[12 * j + 2], out[12 * j + 3], (unsigned)out[12 * j + 11]);
+          fprintf(stderr, "\n"); } } }
+    return c;
 }
 
 void pu_rims_page(void); void pu_rims_blit(CPU *c);      /* PARTS1: another car's rim (runtime/pu_rims.c) */
@@ -711,4 +875,7 @@ void sub_00446530(CPU *restrict c){ sub_00446530_orig(c); }
 int pu_wheel_cars(float *out, float *spins, int max){ (void)out; (void)spins; (void)max; return 0; }
 int pu_head_frame(float *o){ (void)o; return 0; }
 int pu_head_boxes(float *o, int max){ (void)o; (void)max; return 0; }
+int pu_bot_lamps(float *o, int max){ (void)o; (void)max; return 0; }
+uint32_t pu_lamp_col_me(void){ return 0; }
+void pu_pathrec(void){}
 #endif

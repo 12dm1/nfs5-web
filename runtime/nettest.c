@@ -330,10 +330,98 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
         }
     }
 }
+/* LM2: the online "24 hours" mode (MODE row 4, 00657408) races only the converted and GT4 tracks: on the creator's create
+ * screen the track lists follow the MODE combo (runtime/ext/pur_hot_pursuit_menu.cpp), elsewhere they are whole again */
+int pur_menu_online24_want(int on, int net), pur_menu_online24(int on, int net), pur_menu_duration_on(void);
+/* LM2: the 24 hours race time in the laps row (user 2026-12-18: 3, 10, 24 or 60 minutes, 10 by default, in place of the
+ * laps). Track1.Laps is a list of string ids (vt 005B518C: +14 rows, +18 the row, +24/+28 the rows' string ids, the text
+ * through 004E06D0); while the mode is on (single player "24 hours", the creator's online MODE "24 hours") it shows the
+ * strings 30107..30110 (runtime/ext/pur_hot_pursuit_menu.cpp) and its row is the race's laps as any laps row (004FC0B0:
+ * row + 1), so it goes to the joiners as the laps do; runtime/pu_lemans.c lm_race_on turns laps 1..4 into the minutes.
+ * The player's own laps come back when the mode ends; the race time picked stays for the next time. */
+#define VT_LAPLIST 0x005B518Cu
+static uint32_t g_dur_tab;                 /* guest: the four string ids, 0 */
+static int g_dur_row = 1;                  /* 10 minutes */
+static uint32_t g_laps_tab, g_laps_tab2, g_laps_n;
+static int g_laps_row = -1;                /* the player's laps row while the race time is shown, -1 none */
+static void duration_tick(CPU *c){
+    const int want = pur_menu_duration_on();
+    static int cfg;   /* LM_DURROW=0..3: tests, the race time row picked at first (default 1, 10 minutes) */
+    if (!cfg){ cfg = 1; const char *e = getenv("LM_DURROW"); if (e && *e >= '0' && *e <= '3') g_dur_row = *e - '0'; }
+    if (!want && g_laps_row < 0) return;
+    const uint32_t l = accessor(c, "Track1.Laps", RTTI_LOCAL);
+    if (!l || MR32(l) != VT_LAPLIST) return;
+    if (!g_dur_tab){ g_dur_tab = gheap_alloc(1, 20, 1); for (uint32_t i = 0; i < 4; i++) MR32(g_dur_tab + 4u * i) = 30107u + i; }
+    const int ours = MR32(l + 0x24u) == g_dur_tab;
+    const int row = (int)thiscall(c, l, vfn(l, 0x28), 0, NULL);
+    if (ours && row >= 0 && row < 4) g_dur_row = row;
+    if (want && !ours){
+        if (g_laps_row < 0){ g_laps_tab = MR32(l + 0x24u); g_laps_tab2 = MR32(l + 0x28u); g_laps_n = MR32(l + 0x14u);
+                             g_laps_row = row >= 0 ? row : 0; }
+        MR32(l + 0x24u) = MR32(l + 0x28u) = g_dur_tab;
+        MR32(l + 0x14u) = 4u;
+        set_index(c, l, g_dur_row);
+        fprintf(stderr, "[lm] LM2: the laps row is the race time: row %d (the player's laps row %d kept)\n", g_dur_row, g_laps_row);
+    } else if (!want){
+        if (ours){ MR32(l + 0x24u) = g_laps_tab; MR32(l + 0x28u) = g_laps_tab2; MR32(l + 0x14u) = g_laps_n; }
+        set_index(c, l, g_laps_row);
+        fprintf(stderr, "[lm] LM2: the laps row is the laps again: row %d (race time row %d kept)\n", g_laps_row, g_dur_row);
+        g_laps_row = -1;
+    }
+}
+static int g_create24;                     /* the creator's MODE "24 hours", kept on its create screen's own screens */
+static void endurance_tick(CPU *c, uint32_t vt){
+    /* the network menus: COMM_MODE != 0 (LAN / IP), or the create screen itself: the web's online game runs with COMM_MODE 0
+     * (NET) on the create screen, so the 24 hours list never came on there (user 2026-12-15: point to point tracks offered) */
+    const int net = MR32(0x00657404u) != 0u || vt == VT_CREATE;
+    /* the track settings (locationMP.lay: the track again, the laps) and the car screens are screens of their own, opened
+     * from the create screen: the 24 hours lists and race time stay on there, until the create screen says otherwise or
+     * the player leaves the game (main menu, lobby, servers, a joiner's screen) */
+    if (vt == VT_CREATE) g_create24 = cint(0xDC) == 0 && MR32(0x00657408u) == 4u;
+    else if (vt == VT_MAIN || vt == VT_GAMES || vt == VT_SERVERS || vt == VT_JOIN) g_create24 = 0;
+    const int on = g_create24;
+    if (getenv("LM_NETLOG")){ static uint32_t was = ~0u; const uint32_t now = (uint32_t)net | (vt == VT_CREATE) << 1 |
+                              (uint32_t)(cint(0xDC) & 0xFF) << 4 | MR32(0x00657408u) << 12;
+        if (now != was){ was = now; fprintf(stderr, "[online] LM2 state: net %d, screen vt %08X (create %d), slot %d, MODE %u\n",
+                                            net, vt, vt == VT_CREATE, cint(0xDC), MR32(0x00657408u)); } }
+    duration_tick(c);
+    if (!pur_menu_online24_want(on, net)) return;
+    /* the track picked stays picked when the new list has it (accessor +28 = the row, -1 if none; +30 = a row's text) */
+    const uint32_t t = accessor(c, "Track1.Track", 0x005DB2A0u);
+    char was[64] = "";
+    if (t){ const int32_t row = (int32_t)thiscall(c, t, vfn(t, 0x28), 0, NULL);
+            uint32_t ia = (uint32_t)row, sp = row >= 0 ? thiscall(c, t, vfn(t, 0x30), 1, &ia) : 0;
+            if (sp) snprintf(was, sizeof was, "%s", (const char *)g_mem + sp); }
+    pur_menu_online24(on, net);
+    /* the list's row count is the accessor's own (+14), taken when the create screen made it; the 24 hours list (and back)
+     * changes the rows under it (00691D04, its +24 = 004F9EF0): 35 rows over 26 tracks, the last nine Monte Carlo
+     * Circuit 1 again, and back from 24 hours a list cut short. Its method +08 (004FA660) counts them again (row 0) */
+    if (t && MR32(t + 0x24u) == 0x004F9EF0u) thiscall(c, t, vfn(t, 0x08), 0, NULL);
+    int now = -1, n = -1;
+    if (t){ n = (int)thiscall(c, t, vfn(t, 0x24), 0, NULL);
+            for (int i = 0; i < n && i < 256 && now < 0 && was[0]; i++){
+                uint32_t ia = (uint32_t)i, sp = thiscall(c, t, vfn(t, 0x30), 1, &ia);
+                if (sp && !strcmp((const char *)g_mem + sp, was)) now = i; }
+            set_index(c, t, now >= 0 ? now : 0); }
+    fprintf(stderr, "[online] LM2: 24 hours track list %s (COMM_MODE %u), %d rows, track '%s' -> row %d\n",
+            on ? "on (converted and GT4 tracks)" : "off", MR32(0x00657404u), n, was, now);
+    if (getenv("LM_NETLOG") && t){  /* the rows themselves (tests: which tracks the list offers) */
+        fprintf(stderr, "[online] LM2: accessor %08X vt %08X:", t, MR32(t));
+        for (uint32_t k = 4; k < 0x48; k += 4) fprintf(stderr, " +%02X=%08X", k, MR32(t + k));
+        for (uint32_t v = 0x00691D00u; v <= 0x00691D10u; v += 4){ const uint32_t vec = MR32(v);
+            fprintf(stderr, " | %08X: %d", v, vec && MR32(vec) && MR32(vec + 4) >= MR32(vec) ? (int)((MR32(vec + 4) - MR32(vec)) / 4) : -1); }
+        fprintf(stderr, "\n");
+    }
+    if (getenv("LM_NETLOG") && t)
+        for (int i = 0; i < n && i < 256; i++){
+            uint32_t ia = (uint32_t)i, sp = thiscall(c, t, vfn(t, 0x30), 1, &ia);
+            fprintf(stderr, "[online] LM2:   row %d '%s'\n", i, sp ? (const char *)g_mem + sp : "?"); }
+}
 static void online_auto(CPU *c){
     uint32_t fe = c->ecx, obj = fe ? MR32(fe + 0xE0) : 0, vt = obj ? MR32(obj) : 0;
     const double in = now_s() - g_auto_t;
     career_tick(c, fe, vt);
+    endurance_tick(c, vt);
     if (g_online_req){ g_online_req = 0; auto_go(1); return; }
     switch (g_auto){
     case 1:   /* on the protocol screen (the button navigated there): Internet */
@@ -417,7 +505,17 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
     case 2:
         if (vt != VT_MAIN || in < 3) break;
         /* NETTEST_HP=1: the Hot Pursuit entry of the Single Player menu (PUR-W) instead of Quick Race */
+        /* NETTEST_SHOWSP=1: stay on the Single Player menu, =2 on the "24 hours" setup, =3 on its track screen (the race
+         * time row; shots of the menus, LM2) */
+        if (getenv("NETTEST_SHOWSP")){
+            const int show = atoi(getenv("NETTEST_SHOWSP"));
+            if (show >= 2){ command(c, fe, "SETTYPEENDURANCE"); navigate(c, fe, "endurance", 0); }
+            else navigate(c, fe, "singleplayer", 0);
+            st = show == 3 ? 98 : 99; t0 = now_s(); break;
+        }
         if (getenv("NETTEST_HP")){ command(c, fe, "SETTYPEHOTPURSUIT"); navigate(c, fe, "hotpursuit", 0); }
+        /* NETTEST_24H=1: the "24 hours" entry (LM2, runtime/ext/pur_hot_pursuit_menu.cpp) instead of Quick Race */
+        else if (getenv("NETTEST_24H")){ command(c, fe, "SETTYPEENDURANCE"); navigate(c, fe, "endurance", 0); }
         else { command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, "quickrace", 0); }
         st = 3; t0 = now_s(); break;
     case 3: {
@@ -460,6 +558,9 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
             }
         }
         command(c, fe, "PLAYGAME"); LOG("quickrace: PLAYGAME"); st = 4; break; }
+    case 98:  /* NETTEST_SHOWSP=3: the track screen of the "24 hours" setup */
+        if (in < 2) break;
+        navigate(c, fe, "location", 0); st = 99; break;
     case 4:   /* back in the menus after the race */
         if (vt && MR32(SIMTICK) > 640){ LOG("quickrace: frontend again (screen vt %08x), sim tick %u", vt, MR32(SIMTICK)); st = 5; t0 = now_s(); }
         break;
@@ -491,6 +592,13 @@ static void fe_tick(CPU *c){
     if (g_online && online_tick(c, fe, vt)){ g_busy = 0; return; }
     if (g_role == 1){
         if (phase == 0 && vt == VT_CREATE && slot >= 0){ phase = 1; since = t; LOG("create screen, slot %d", slot); if (g_online) host_mode(c); net_car(c); }
+        /* NETTEST_MODE_BACK=<m>: 2 s on the create screen, the MODE row goes to m (tests: the 24 hours list gives way to
+         * the whole one, LM2) */
+        { static int back; const char *e = getenv("NETTEST_MODE_BACK");
+          if (phase == 1 && !back && e && *e && t - since > 2.0){ back = 1;
+              uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL); if (pm){ set_index(c, pm, atoi(e)); LOG("race mode back to %s", e); } } }
+        /* NETTEST_LOCMP=1: the creator opens its track screen (locationMP.lay) and stays there (shots; LM2's race time) */
+        if (phase == 1 && t - since > 3.0 && getenv("NETTEST_LOCMP")){ navigate(c, fe, "locationMP", 0); phase = 9; }
         if (phase == 1 && t - since > 2.0){
             int all = (int)call_guest(c, CANSTART, 0, NULL), m = members();
             if (!(all && m >= g_players && (g_humans < 0 || g_humans >= g_players))) all_since = 0;
@@ -623,7 +731,7 @@ void nettest_hook(CPU *c, uint32_t ip){
         LOG("mouse mode %u cursor %d,%d window %d,%d", MR32(0x005DE758u), (int)MR32(0x0069E07Cu), (int)MR32(0x0069E080u),
             (int)MR32(0x006A6448u), (int)MR32(0x006A6444u)); }
     if (!g_role || (g_online && getenv("NETTEST_UI"))){ if (ip == 0x4D2B80u && !g_busy){ g_busy = 1; online_auto(c); g_busy = 0; } if (!g_role) return; }
-    if (ip == 0x4D2B80u) fe_tick(c);
+    if (ip == 0x4D2B80u){ if (!g_busy){ g_busy = 1; duration_tick(c); g_busy = 0; } fe_tick(c); }   /* tests: LM2's race time row too */
     /* the joiner connects at game start and again when the frontend starts (the second
      * hung it): cmp ecx,ebx / je at 004D3D00 taken = no second join */
     else if (ip == 0x4D3D00u && g_role == 2){ c->ecx = c->ebx; LOG("frontend's second join skipped"); }

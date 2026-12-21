@@ -57,3 +57,7 @@ game nor `/lan`): do not re-run it without merging these blocks.
   `--mode 1` times out the same way on the unmerged online build (the host starts the race before the joiner is in).
 
 Not checked: a person playing on the site, other browsers, several players at once on the 2-core VPS.
+
+Local copies (2026-12-18): `out/addon_cars` rebuilt by `tools/make_addon_layer.py <the packages' folder>` (same 22 files as
+the site's layer); the menu movies ch1-6 + er1-4 copied from the PC install's FEData/Movies into the local data
+(`M:/Games/nfs5_clean/FEData/Movies`), as on the site (no intros).

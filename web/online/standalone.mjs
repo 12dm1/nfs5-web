@@ -7,6 +7,7 @@
 // (vnet.mjs); --origin: the site whose pages may connect (behind nginx the Host header is the loopback's).
 // The page connects to it with ?lan=wss://<host>/lan (web/src/net/lan.ts). GET /status: players and games as JSON.
 // nfs5.car / nfs5.trn are the player's own game data: copy them to the host, never into the repository.
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,11 +38,19 @@ const online = createOnline({ dataDir: arg('data', ''), carsJson: arg('cars', ''
   identify: ACCOUNTS ? identify : null, taken: ACCOUNTS ? taken : null,
   origins: process.argv.flatMap((a, i) => a === '--origin' ? [process.argv[i + 1]] : []) });
 
+// NOW1: the last online race's time survives a restart (the PLAY page's "last online race")
+const LAST_RACE = path.join(arg('logs', path.join(HERE, '../../out/online')), 'last_race.txt');
+let lastRace = 0;
+try { lastRace = +fs.readFileSync(LAST_RACE, 'utf8') || 0; } catch {}
+if (lastRace && online.setLastRace) online.setLastRace(lastRace);
+
 http.createServer((req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (p === '/status' && online.status) {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' });
-    res.end(JSON.stringify(online.status()));
+    const s = online.status();
+    if (s.lastRace > lastRace) { lastRace = s.lastRace; fs.promises.writeFile(LAST_RACE, String(lastRace)).catch(() => {}); }
+    res.end(JSON.stringify(s));
     return;
   }
   res.writeHead(404); res.end();

@@ -19,6 +19,13 @@ import { gfx, gfxEnv, setGfxForTest } from './quality';
 const dev = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => j?.dev === true, () => false);
 const q = dev ? new URLSearchParams(location.search) : new URLSearchParams();
 setGfxForTest(q.get('gfx'));
+// NOW1: the PLAY page's "playing now": an open game page says it is here once a minute (a random id per tab, nothing else)
+{
+  const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+  sessionStorage.setItem('here', id);
+  const here = () => { void fetch('/api/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
+  here(); setInterval(here, 60e3);
+}
 const statusEl = document.getElementById('status')!;
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const setStatus = (s: string) => { statusEl.textContent = s; };

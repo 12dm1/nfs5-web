@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <title>Need for Speed: Porsche Unleashed – Play in Browser | NFS5 Reforged</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 19 High Stakes tracks, up to 15 opponents and online races.">
+<meta name="description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 21 tracks with Le Mans and the Nürburgring, a 24 hours mode, up to 15 opponents and online races.">
 <link rel="canonical" href="https://nfs5-reforged.duckdns.org/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="NFS5 Reforged">
 <meta property="og:title" content="Need for Speed: Porsche Unleashed – Play in Browser | NFS5 Reforged">
-<meta property="og:description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 19 High Stakes tracks, up to 15 opponents and online races.">
+<meta property="og:description" content="Play Need for Speed: Porsche Unleashed (2000) in your browser on PC, Mac or phone. No install: career, 21 tracks with Le Mans and the Nürburgring, a 24 hours mode, up to 15 opponents and online races.">
 <meta property="og:url" content="https://nfs5-reforged.duckdns.org/">
 <meta property="og:image" content="https://nfs5-reforged.duckdns.org/screens/full/race-train.jpg">
 <meta property="og:image:width" content="1600">
@@ -56,6 +56,7 @@
   #new ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
   #new li { background: #141416; border-left: 3px solid var(--red); border-radius: 4px; padding: 10px 12px; }
   #new b { display: block; font-weight: 800; font-style: italic; margin-bottom: 2px; }
+  #new li.new b::after { content: "NEW"; display: inline-block; margin-left: 8px; padding: 1px 6px 2px; border-radius: 3px; background: var(--red); color: #fff; font: 800 italic 11px system-ui, sans-serif; letter-spacing: .5px; vertical-align: 2px; }
   #new span { color: var(--dim); font-size: 13px; }
   #sub { margin: -18px 0 0; color: var(--dim); font-size: 16px; }
   #about { width: 100%; max-width: 860px; text-align: left; }
@@ -64,6 +65,12 @@
   #about h3 { margin: 14px 0 2px; font-size: 15px; font-weight: 700; }
   #about p { margin: 0; color: var(--dim); }
   #about p b { color: var(--fg); font-weight: 600; }
+  /* NOW1: playing now (play.ts, /api/now) */
+  #now { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; color: var(--dim); font-size: 14px; }
+  #now[hidden] { display: none; }
+  #now b { color: var(--yellow); font-weight: 800; }
+  #now span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
+  #now span.live::before { background: #4cd964; }
   /* CLOUD1: the account line and the dialogs (play.ts) */
   #acct { color: var(--dim); font-size: 14px; min-height: 1.6em; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; }
   #acct b { color: var(--fg); }
@@ -120,6 +127,7 @@
   <p id="sub">Need for Speed: Porsche Unleashed in your browser</p>
   <a id="play" href="/game">PLAY</a>
   <div id="acct" aria-live="polite"></div>
+  <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
   <section id="video" aria-label="Video">
     <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>
@@ -135,6 +143,11 @@
   <section id="new" aria-labelledby="new-h">
     <h2 id="new-h">What's new</h2>
     <ul>
+      <li class="new"><b>Le Mans, Nürburgring</b><span>Two new tracks, with sand traps, their own AI lines and record times</span></li>
+      <li class="new"><b>24 hours mode</b><span>A whole day in 3, 10 or 24 minutes or 1 hour: sunset, night, dawn mist; the leader when time runs out wins. Alone or online</span></li>
+      <li class="new"><b>Night tracks</b><span>High Stakes tracks at night with lit windows, street lamps and fireworks over France; a rainy day in Monaco</span></li>
+      <li class="new"><b>Headlights of every car</b><span>Other cars' lamps light the road and your car from far away, each in its own colour</span></li>
+      <li class="new"><b>Respawn ghost</b><span>After a reset a car blinks for 3 seconds and nobody can hit it</span></li>
       <li><b>Demo mode</b><span>A new profile can open everything at once: all tracks, all cars, and a garage of 22 top Porsches</span></li>
       <li><b>Career</b><span>Buy the 959, 928 GTS, 911 GT2 and GT3 Cup in their real years; cars you reach in career open in single player too</span></li>
       <li><b>Any rims on any car</b><span>30 real Porsche wheels, sold from the year they came; the parts shop and the car setup show your car with the part on</span></li>

@@ -57,13 +57,16 @@ void pu_fe_begin_view(CPU *c);
 void pu_text_tile(CPU *c);
 void pu_fe_capture(CPU *c);
 void r_capture_sun(int on) __attribute__((weak));
+void r_precip(int on) __attribute__((weak));
 void pur_hook(CPU *c, uint32_t ip);
 void pu_career_sale(CPU *c, uint32_t ip);
 void pu_career_unlock(CPU *c);
 void pu_demo_tick(CPU *c);
 int pu_hook(CPU *c, uint32_t ip){
     switch (ip){
-    case 0x48F61Eu: case 0x4ED1D9u: case 0x4ED279u: case 0x4AAF2Cu: case 0x4AB00Eu: case 0x4A8D68u:
+    case 0x48F61Eu: { void pu_ghost_packet(uint32_t); pu_ghost_packet(c->ebx); }     /* GHOST1: a remote car's ghost (pu_ghost.c) */
+        /* fall through */
+    case 0x4ED1D9u: case 0x4ED279u: case 0x4AAF2Cu: case 0x4AB00Eu: case 0x4A8D68u:
         pur_hook(c, ip); return 1;                    /* PUR-W Hot Pursuit (runtime/pu_pur.c) */
     case 0x4F416Du: pu_career_unlock(c); return 1;      /* Quick Race: what the career shop has had */
     case 0x4F426Bu: case 0x4F811Eu: pu_career_sale(c, ip); return 1;      /* the add-on cars for sale (runtime/pu_career.c) */
@@ -77,9 +80,15 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x4D2FEAu: pu_fe_begin_view(c); return 1;
     case 0x5725A5u: pu_text_tile(c); return 1;
     case 0x4D3091u: pu_fe_capture(c); return 1;
-    case 0x45D6F6u: case 0x45D25Cu: r_capture_sun(1); return 1;     /* the sun and the flares: their light goes into the cube's alpha */
-    case 0x45D6FBu: case 0x45D261u: r_capture_sun(0); return 1;
+    case 0x45D6F6u: case 0x45D25Cu: r_capture_sun(1); { void lm_sun(uint32_t); lm_sun(c->ecx); } return 1;   /* the sun and the flares: their light goes into the cube's alpha; LM2 the sun's course */
+    case 0x45D6FBu: r_capture_sun(0); { void pu_fireworks_sky(uint32_t); pu_fireworks_sky(c->ebx); } return 1;   /* FW1: NFS4's fireworks, in the sky pass after the sun (ebx = the sky) */
+    case 0x45D261u: r_capture_sun(0); return 1;
 #endif
+    /* SNOW1: the snow and rain (00459020 -> 004564E0 x2) and the wheels' spray (00459200 -> 00457E60) take the hour's light (r_web.c) */
+    case 0x4591B0u: case 0x45923Cu: if (r_precip) r_precip(1); return 1;
+    case 0x433613u: { void pu_map_zoom(CPU *); pu_map_zoom(c); } return 1;   /* MAP1: the minimap's width (pu_ext.c) */
+    case 0x433110u: { void pu_map_cars(CPU *); pu_map_cars(c); } return 1;   /* MAP1: its cars' marks */
+    case 0x4591BDu: case 0x459241u: if (r_precip) r_precip(0); return 1;
     case 0x46700Cu: case 0x467162u: pu_cam_before(c); return 1;
     case 0x467011u: case 0x467167u: pu_cam_after(c); return 1;
     case 0x539133u: pu_cam_replay(c); return 1;
@@ -99,10 +108,12 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x43C431u: pu_car_lod_record(c); return 1;
     case 0x40B6FDu: ST(0) *= hs_ai_speed_lookahead(); return 1;         /* fstp [ebp+8]: the slices the planner looks ahead */
     case 0x40BA91u: ST(0) *= hs_ai_zone(g_mem + c->esi); return 1;      /* after fmulp: the bend severity */
-    case 0x40BAF0u: hs_ai_target(g_mem + c->esi, (int)MR32(c->ebp + 8)); return 1;     /* after fstp [esi+EB8] */
+    case 0x40BAF0u: { float f; memcpy(&f, g_mem + c->ebp - 0x14, 4);      /* after fstp [esi+EB8]: idx, severity / 3 */
+                      hs_ai_target(g_mem + c->esi, (int)MR32(c->ebp + 8), f); return 1; }
     case 0x40C865u: hs_ai_guard(g_mem + c->esi, (float *)(g_mem + MR32(c->esp + 4)), (const float *)(g_mem + MR32(c->esp + 8))); return 1;
     case 0x40C8DAu: hs_ai_throttle(g_mem + c->esi); return 1;
-    case 0x41041Eu: stuck_check(c); return 1;
+    case 0x41041Eu: { void pu_ghost_tick(CPU *); pu_ghost_tick(c); } stuck_check(c); return 1;
+    case 0x443124u: { void pu_ghost_draw(CPU *); pu_ghost_draw(c); } return 1;      /* GHOST1: a ghost blinks (pu_ghost.c) */
     case 0x4D2B80u: pu_demo_tick(c); pu_race_camera_fe(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
     case 0x4D3D00u: nettest_hook(c, ip); return 1;
     case 0x41562Eu: case 0x4B6CB9u: race_mode(c); return 1;

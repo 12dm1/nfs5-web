@@ -24,7 +24,7 @@ void guest_wait_end(void);
 void thrash_wait_begin(void); void thrash_wait_end(void);   /* thrash_hle.c: a wait that gives the guest lock up */
 
 /* ---- protocol ---- */
-enum { C_VIDEO = 1, C_TEX_CREATE, C_TEX_DESTROY, C_TEX_WRITE, C_TEX_GENMIPS, C_SCISSOR, C_PIPE, C_BIND, C_UNIFORM, C_DRAW, C_PRESENT, C_READRECT, C_TARGET, C_CUBE_MIPS, C_PAINT, C_HEADBOX };
+enum { C_VIDEO = 1, C_TEX_CREATE, C_TEX_DESTROY, C_TEX_WRITE, C_TEX_GENMIPS, C_SCISSOR, C_PIPE, C_BIND, C_UNIFORM, C_DRAW, C_PRESENT, C_READRECT, C_TARGET, C_CUBE_MIPS, C_PAINT, C_HEADBOX, C_BOTLAMP };
 #define SEGS 3
 #define CMD_WORDS (1u << 18)
 #define VTX_BYTES (24u << 20)
@@ -139,7 +139,7 @@ static void close_draw(void){
     g_draw_open = 0; g_draw_count = 0;
 }
 /* the states of one draw, in full */
-typedef struct { int blend, zcmp, zwrite, cull, topo, colorwrite; int tex; int filter, cs, ct, mips; float alpharef, bias, fogon; int hard; float depthbias; int paint, paint_tex; } DrawState;
+typedef struct { int blend, zcmp, zwrite, cull, topo, colorwrite; int tex; int filter, cs, ct, mips; float alpharef, bias, fogon; int hard; float depthbias; int paint, paint_tex; int nwmode; } DrawState;
 
 /* a cube face is the target (pu_cube.c) */
 static int g_cap, g_cap_clear, g_cap_opaque, g_cap_sun, g_cube_faces;
@@ -157,6 +157,9 @@ static void paint_uniform(float *u){
     u[19] = g_cube_faces >= 6 ? 1.0f : 0.0f;    /* the cube holds a whole capture */
     const int menu = MR32(0x0065B928u) != 0;
     u[23] = menu ? 0.0f : u[19];               /* its alpha is the sun mask; a room has no sun sprite */
+    /* the cockpit camera (view 0's camera 00627F3C = 1, pu_ext.c CAM_VIEW0): the glass the player looks through has no
+     * reflection from inside (renderer.ts fs_glass, the glass near the camera; user 2026-12-18: the windscreen shone) */
+    u[27] = !menu && (int16_t)MR16(0x00627F3Cu) == 1 ? 1.0f : 0.0f;
     u[40] = menu ? 0.5f : 9.0f;                /* [car_paint] env_hdr_menu (the showroom's lamps are close and bright), env_hdr */
     memcpy(&f, g_mem + cam + 0x148, 4); u[28] = f;
     memcpy(&f, g_mem + cam + 0x15C, 4); u[29] = -f;
@@ -225,7 +228,80 @@ static void head_boxes(void){
     cmd_room(1 + 4 + HEAD_BOXES * 12);
     g_cmd[g_ncmd++] = C_HEADBOX; memcpy(g_cmd + g_ncmd, b, sizeof b); g_ncmd += 4 + HEAD_BOXES * 12;
 }
+/* LAMP2: the other cars' headlights at night as a cheap pool each, once a frame (renderer.ts botLamps). C_BOTLAMP: count, the
+ * strength per lamp (BOTLAMPK, default 1.2: the player's beam has a hot spot on top), 2 floats, then 6 lamps of 12 floats (pu_paint.c pu_bot_lamps). */
+#define BOT_LAMPS 6
+int pu_bot_lamps(float *o, int max); uint32_t pu_lamp_col_me(void); void pu_pathrec(void);
+static void bot_lamps(void){
+    static long frame = -1; static int last_n = -1; static float gain = -1.0f; static uint32_t last_col = 0xFFFFFFFFu;
+    if (frame == g_frames) return;
+    frame = g_frames;
+    if (gain < 0.0f){ const char *e = getenv("BOTLAMPK"); gain = e ? (float)atof(e) : 1.2f; if (!(gain >= 0.0f)) gain = 1.2f; }
+    float b[4 + BOT_LAMPS * 12];
+    memset(b, 0, sizeof b);
+    const int n = pu_bot_lamps(b + 4, BOT_LAMPS);
+    const uint32_t col = pu_lamp_col_me();      /* LAMPCOL: the player's own lamp colour, 0xRRGGBB in b[2] (0 = the tuning's) */
+    if (n == 0 && last_n == 0 && col == last_col) return;
+    last_n = n; last_col = col; b[0] = (float)n; b[1] = gain; b[2] = (float)col;
+    close_draw();
+    cmd_room(1 + 4 + BOT_LAMPS * 12);
+    g_cmd[g_ncmd++] = C_BOTLAMP; memcpy(g_cmd + g_ncmd, b, sizeof b); g_ncmd += 4 + BOT_LAMPS * 12;
+}
 static const float *g_pu_frozen;   /* GLASS1: a deferred glass pass keeps the camera it was drawn with */
+/* LM1 day/night (runtime/pu_lemans.c): the light of the hour, by draw: the HUD's passes none, the sky (depth test "always": the sky
+ * pass 0045D4F0 sets 00537830(7)) the sky's, additive draws (lamps, glows) none, the rest the world's. Uniform 44..47 (renderer.ts dayl) */
+static int g_dl_on;
+static float g_dl_world[3], g_dl_sky[3], g_dl_sun[3];
+void r_daylight(int on, const float *world, const float *sky){
+    g_dl_on = on;
+    if (!on) return;
+    memcpy(g_dl_world, world, sizeof g_dl_world); memcpy(g_dl_sky, sky, sizeof g_dl_sky);
+    /* the sun and its flares (pu_hooks.c 45D6F6 / 45D25C: g_cap_sun) go out with the day: the sky's colour, gone below light 0.3 */
+    const float lum = 0.299f * world[0] + 0.587f * world[1] + 0.114f * world[2];
+    float k = (lum - 0.3f) / 0.5f; k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+    for (int i = 0; i < 3; i++) g_dl_sun[i] = sky[i] * k;
+}
+/* LM2 morning mist (runtime/pu_lemans.c, GT4 tracks at dawn): the world's fog gets denser and takes the mist's colour; the
+ * sky (and the backdrop ring drawn with it) a constant share of the mist */
+static float g_mist, g_mist_rgb[3], g_mist_sky, g_mist_sky_rgb[3];
+/* NIGHT4 rainy day: the sky's mist itself and its colour (0: LM2's, by density, of the mist's colour) */
+void r_mist_sky(float amount, const float *rgb){ g_mist_sky = rgb ? amount : 0.0f; if (rgb) memcpy(g_mist_sky_rgb, rgb, sizeof g_mist_sky_rgb); }
+static int g_dome_on;
+static float g_dl_dome[3];
+void r_sky_dome(int on, const float *rgb){ g_dome_on = on && rgb; if (g_dome_on) memcpy(g_dl_dome, rgb, sizeof g_dl_dome); }
+/* NIGHT4 rainy day: the rain's streaks by night in the town's lamps' light (NULL: the world's, SNOW1) */
+static int g_rain_lit_on;
+static float g_dl_rain[3];
+void r_rain_light(const float *rgb){ g_rain_lit_on = rgb != NULL; if (rgb) memcpy(g_dl_rain, rgb, sizeof g_dl_rain); }
+void r_mist(float density, const float *rgb){
+    g_mist = density > 0.0f ? density : 0.0f;
+    if (rgb) memcpy(g_mist_rgb, rgb, sizeof g_mist_rgb);
+}
+/* SNOW1 (user 2026-12-15: the snowflakes glowed at night): the precipitation's draws (pu_hooks.c 4591B0..4591BD the snow and
+ * rain emitters from 00459020, 45923C..459241 the wheels' spray from 00459200) take the world's light of the hour whatever
+ * their blend; the night leaves other additive draws (lamps, glows) alone. Not NIGHT1's light (that one is for df colours). */
+static int g_precip;
+void r_precip(int on){
+    static int off = -1;
+    if (off < 0){ const char *e = getenv("SNOW1"); off = e && *e == '0'; }     /* SNOW1=0: the old look (A/B) */
+    g_precip = on && !off;
+}
+/* NIGHT1 (runtime/pu_night.c): a converted track's df colours blend to NFS4's night ones (k 0 day .. 1 night); those carry
+ * the darkness themselves, so the track's draws (world draws that are no car page) take the light rgb by the same k */
+static float g_nt_k, g_nt_rgb[3];
+/* NIGHT2 (runtime/pu_night.c pu_night_cars): a draw whose corners all lie in one car's box is that car's (night_car_of, from
+ * submit) and takes the night light under the car instead, by the same k */
+static const float *g_nt_car;
+/* NIGHT3 (runtime/pu_night.c windows_parse): a wall texture's lit window map over its draws by the same k (night_win_bind);
+ * NIGHT4: a night track's day texture under 1 - k */
+static int g_nnw;
+static int night_win_bind(int tex, int *mode);
+static float g_nw_gain = 1.0f;
+void r_night_track(float k, const float *rgb){
+    g_nt_k = k > 0.0f ? k : 0.0f;
+    if (rgb) memcpy(g_nt_rgb, rgb, sizeof g_nt_rgb);
+}
+static int g_hud_w0;
 static void emit_state(const DrawState *d){
     /* a change of anything closes the running draw */
     uint32_t pipe = (uint32_t)d->blend | (uint32_t)d->zcmp << 3 | (uint32_t)d->zwrite << 6 | (uint32_t)d->cull << 7 |
@@ -234,7 +310,7 @@ static void emit_state(const DrawState *d){
     pipe |= (uint32_t)(d->hard == 2) << 19;
     if (g_cap) pipe |= 1u << 12 | (uint32_t)(g_cap_clear && d->blend == 0) << 13 | (uint32_t)(g_cap_sun && d->blend == 1) << 14;
     uint32_t sam = (uint32_t)d->filter | (uint32_t)d->cs << 1 | (uint32_t)d->ct << 3 | (uint32_t)d->mips << 5;
-    if (g_race && !g_cap) head_boxes();
+    if (g_race && !g_cap){ head_boxes(); bot_lamps(); pu_pathrec(); }
     float u[UNI];
     memset(u, 0, sizeof u);
     u[0] = (float)g_lw; u[1] = (float)g_lh; u[2] = d->alpharef; u[3] = d->depthbias;
@@ -275,9 +351,50 @@ static void emit_state(const DrawState *d){
     /* HEAD2: the beams on the cars' paint, glass and rims too (not on the game's reflection pass over a car page, paint 2) */
     if (d->paint){ if (g_pu_frozen) memcpy(u + 16, g_pu_frozen + 16, (UNI - 16) * sizeof(float)); else { paint_uniform(u); if (g_race && !g_cap && d->paint != 2) head_fill(u, 0); } }
     else if (g_race && !g_cap && d->blend == 0 && d->topo == 0) head_fill(u, 1);
+    int nt_car = 0;
+    if (g_dl_on && g_race && !g_hud_w0){
+        /* NIGHT4 rainy day: the track's own night sky and backdrop by their own light (r_sky_dome: the stock's 1 at night), its
+         * sun too (the cars' paint takes its light from the sun in the cube), the rain by the lamps' at night */
+        const float *sk = g_dome_on ? g_dl_dome : g_dl_sky;
+        const float *L = g_cap_sun ? (g_dome_on ? sk : g_dl_sun) : g_precip ? (g_rain_lit_on ? g_dl_rain : g_dl_world) :
+                         d->zcmp == 7 ? sk : d->blend == 1 ? NULL : g_dl_world;
+        { static int lg = -1; if (lg < 0){ const char *e = getenv("PRECIPLOG"); lg = e && *e == '1'; }
+          static long last = -1000;
+          if (lg && g_precip && g_frames - last >= 300){ last = g_frames; fprintf(stderr, "[precip] frame %ld blend %d zcmp %d zwrite %d tex %d fog %.0f light %.2f %.2f %.2f\n",
+                  g_frames, d->blend, d->zcmp, d->zwrite, d->tex, d->fogon, L[0], L[1], L[2]); } }
+        if (L){ u[44] = L[0]; u[45] = L[1]; u[46] = L[2]; u[47] = 1.0f; }
+        /* NIGHT1: the track's draws (no car page); NIGHT2: a car's draws (night_car_of), the night light under that car */
+        const float *C = g_nt_car && L == g_dl_world && g_nt_k > 0.0f ? g_nt_car : NULL;
+        const int nt = L == g_dl_world && g_nt_k > 0.0f && (!d->paint || C) && !g_precip;
+        nt_car = C != NULL;
+        if (nt){ const float *T = C ? C : g_nt_rgb; for (int j = 0; j < 3; j++) u[44 + j] = L[j] + (T[j] - L[j]) * g_nt_k; }
+        if (g_mist > 0.0f && !g_cap_sun && d->blend != 1){
+            if (d->zcmp == 7){                       /* the sky: f = the fog scale at any depth (density 64) */
+                u[4] = g_mist_rgb[0]; u[5] = g_mist_rgb[1]; u[6] = g_mist_rgb[2]; u[7] = 1.0f;
+                u[8] = 64.0f; u[9] = 0.3f * g_mist / 0.002f;
+                if (u[9] > 0.6f) u[9] = 0.6f;
+                if (g_mist_sky > 0.0f){ u[9] = g_mist_sky; u[4] = g_mist_sky_rgb[0]; u[5] = g_mist_sky_rgb[1]; u[6] = g_mist_sky_rgb[2]; }
+            } else {
+                const float game = d->fogon ? g_fogdensity : 0.0f, dens = game + g_mist, k = g_mist / dens;
+                const float c0[3] = { u[4], u[5], u[6] };
+                for (int j = 0; j < 3; j++) u[4 + j] = (d->fogon ? c0[j] : g_mist_rgb[j]) * (1.0f - k) + g_mist_rgb[j] * k;
+                const float dd = 1.0f - expf(-dens * 262144.0f / 5.0f);
+                u[7] = 1.0f; u[8] = dens; u[9] = dd > 1e-6f ? 1.0f / dd : 1.0f;
+            }
+        }
+    }
+    /* NIGHT1: the shader tints the fog by the draw's light (renderer.ts fog: fogColor x dayl), which NIGHT1 raised toward 1 for
+     * the track's draws; the fog keeps the light of the hour (user 2026-12-15, Durham Road at night: the fog glowed grey) */
+    if (g_dl_on && g_race && !g_hud_w0 && !g_cap_sun && d->zcmp != 7 && d->blend != 1 && g_nt_k > 0.0f && (!d->paint || nt_car))
+        for (int j = 0; j < 3; j++) u[4 + j] *= g_dl_world[j] / (u[44 + j] > 1e-3f ? u[44 + j] : 1e-3f);
+    /* NIGHT3: the windows' k (x0.y) and gain (x0.z); NIGHT4: a night track's day texture by 1 - k (x0.w); renderer.ts shade_ */
+    if (!d->paint && (d->paint_tex & 0x40000000)){
+        if (d->nwmode == 1) u[43] = 1.0f - g_nt_k;
+        else { u[41] = g_nt_k; u[42] = g_nw_gain; }
+    }
     int sc[4] = { 0, 0, g_lw, g_lh };
     if (g_clipvalid) memcpy(sc, g_clip, sizeof sc);
-    int ch = pipe != g_s_pipe || sam != g_s_sampler || (uint32_t)d->tex != g_s_tex || !g_s_uni_ok || memcmp(u, g_s_uni, sizeof u) ||
+    int ch = pipe != g_s_pipe || sam != g_s_sampler || (uint32_t)d->tex != g_s_tex || (uint32_t)d->paint_tex != g_s_paint || !g_s_uni_ok || memcmp(u, g_s_uni, sizeof u) ||
              !g_s_scissor_ok || memcmp(sc, g_s_scissor, sizeof sc) || !g_s_video;
     if (!ch) return;
     close_draw();
@@ -343,9 +460,57 @@ static void wheel_corners(DV *v, int n){
                   g_wheel_percar[3], g_wheel_percar[4], g_wheel_percar[5], g_wheel_percar[6], g_wheel_percar[7]);
           memset(g_wheel_kinds, 0, sizeof g_wheel_kinds); memset(g_wheel_percar, 0, sizeof g_wheel_percar); } }
 }
+/* NIGHT2: the car whose box holds every corner of a draw (back in the world through the paint camera, as wheel_corners: the
+ * car's drawn frame, 1.5 m to each side, 1.5 m down and 1.6 up, 3 m ahead and behind; of two such cars the one nearer the
+ * corners' middle), its light; NULL for any other draw */
+int pu_night_cars(float *out, int max, int light) __attribute__((weak));
+static const float *night_car_of(const DV *v, int n){
+    static float cars[CARS_MAX * 16];
+    static int nc;
+    static long frame = -1;
+    if (!pu_night_cars || n <= 0) return NULL;
+    if (frame != g_frames){ frame = g_frames; nc = pu_night_cars(cars, CARS_MAX, 1); }
+    if (!nc || pu_night_cars(cars, nc, 0) != nc) return NULL;
+    float u[UNI]; memset(u, 0, sizeof u);
+    paint_uniform(u);
+    const uint32_t engine = MR32(0x00628130u), view = engine ? MR32(engine + 0x10) : 0;
+    if (!view || fabsf(u[28]) < 1e-6f || fabsf(u[29]) < 1e-6f || fabsf(u[34]) < 1e-6f || fabsf(u[35]) < 1e-6f) return NULL;
+    float cam[3]; memcpy(cam, g_mem + view + 0x10C, 12);
+    uint32_t in = 0xFFFFFFFFu;
+    float mid[3] = { 0, 0, 0 };
+    for (int i = 0; i < n && in; i++){
+        if (!(v[i].w > 1e-6f)) return NULL;
+        const float depth = 1.0f / v[i].w;
+        const float su = (v[i].x - u[32]) / u[34], sv = (v[i].y - u[33]) / u[35];
+        const float rx = (su - u[30]) / u[28] * depth, ry = -(sv - u[31]) / u[29] * depth;
+        float p[3]; for (int a = 0; a < 3; a++){ p[a] = cam[a] + u[16 + a] * rx + u[20 + a] * ry + u[24 + a] * depth; mid[a] += p[a]; }
+        uint32_t here = 0;
+        for (int c = 0; c < nc; c++){
+            if (!(in >> c & 1u)) continue;
+            const float *k = cars + 16 * c;
+            const float d[3] = { p[0] - k[0], p[1] - k[1], p[2] - k[2] };
+            const float lx = d[0] * k[3] + d[1] * k[4] + d[2] * k[5], ly = d[0] * k[6] + d[1] * k[7] + d[2] * k[8], lz = d[0] * k[9] + d[1] * k[10] + d[2] * k[11];
+            if (fabsf(lx) <= 1.5f && ly >= -1.5f && ly <= 1.6f && fabsf(lz) <= 3.0f) here |= 1u << c;
+        }
+        in &= here;
+    }
+    if (!in) return NULL;
+    int best = -1; float bd = 3.4e38f;
+    for (int c = 0; c < nc; c++){
+        if (!(in >> c & 1u)) continue;
+        const float *k = cars + 16 * c;
+        const float dx = mid[0] / n - k[0], dy = mid[1] / n - k[1], dz = mid[2] / n - k[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < bd){ bd = d2; best = c; }
+    }
+    return cars + 16 * best + 12;
+}
 static void submit(const DV *v, int n, const DrawState *d){
     if (n <= 0) return;
     if (g_nvtx + (uint32_t)n * VSIZE > VTX_BYTES){ seg_publish(0); }
+    g_nt_car = g_nt_k > 0.0f && g_race && !g_cap && !g_hud_w0 ? night_car_of(v, n) : NULL;   /* NIGHT2 */
+    { static int lg = -1; static long cnt[3], last; if (lg < 0){ const char *e = getenv("NIGHTCAR_LOG"); lg = e && *e && *e != '0'; }
+      if (lg && g_nt_k > 0.0f && g_race){ cnt[g_nt_car ? d->paint ? 0 : 1 : 2]++;
+          if (g_frames - last >= 120){ last = g_frames; fprintf(stderr, "[night] renderer frame %ld: car draws %ld on car pages, %ld others; %ld other draws\n", g_frames, cnt[0], cnt[1], cnt[2]); memset(cnt, 0, sizeof cnt); } } }
     emit_state(d);
     if ((uint32_t)n * VSIZE > VTX_BYTES) return;
     if (!g_draw_open){ g_draw_first = g_nvtx / VSIZE; g_draw_open = 1; g_draw_count = 0; }
@@ -456,17 +621,24 @@ static void game_state(DrawState *d, int topo){
     if (d->hard && !g_cap && g_bound && g_tex[g_bound - 1].lane) d->hard = 2;     /* LANE1 */
     d->bias = d->mips ? g_lodbias : 0.0f;
     if (!(d->bias > -16.0f && d->bias < 16.0f)) d->bias = 0.0f;
-    d->paint = 0; d->paint_tex = 0;
+    d->paint = 0; d->paint_tex = 0; d->nwmode = 0;
     if ((g_race || MR32(0x0065B928u)) && !g_cap && g_paint_on && topo == 0){
         if (d->tex > 0 && g_tex[d->tex - 1].paint){ const int k = g_tex[d->tex - 1].paint; d->paint = k == 2 ? 3 : k == 4 ? 4 : 1; d->paint_tex = d->tex; }   /* 3: a glass page, 4: the rim's (WHEEL1) */
         else if (g_mask_slot){ d->paint = 2; d->paint_tex = g_mask_slot; }
+    }
+    /* NIGHT3: a converted NFS4 track's lit windows: the wall's window map (bit 30: renderer.ts binds that texture itself) while
+     * the night k is above 0; NIGHT4: a night track's day texture while k is below 1 */
+    if (!d->paint && g_race && !g_cap && !g_hud_w0 && topo == 0 && d->tex > 0 && g_nnw){
+        int mode = 0;
+        const int w = night_win_bind(d->tex, &mode);
+        if (w && (mode == 1 ? g_nt_k < 1.0f : g_nt_k > 0.0f)){ d->paint_tex = w | 0x40000000; d->nwmode = mode; }
     }
 }
 /* The frontend's loading screen comes after the race's video mode (pu_hooks.c) and is laid out in 640x480 around the screen's
  * centre: scaled to the screen until the race's first 3D draw. */
 /* the race HUD's passes (pu_ext.c sub_00425950): laid out on a screen g_hud_w0 wide, its pixels stay those of that screen after a
  * live resize; each draw moves by the side it sits on, so no piece stays where the old edges were */
-static int g_hud_w0, g_hud_collect, g_hud_xform;
+static int g_hud_collect, g_hud_xform;
 static float g_hud_lo, g_hud_hi, g_hud_dx;
 /* one draw's primitives (triangles, lines, points) in the order they come: their x span, then the shift of the group each is in */
 #define HUD_PRIMS 8192
@@ -874,6 +1046,8 @@ uint32_t r_talloc(int w, int h, int fmt, int flags, int mips){
 }
 static void tan_free(int slot);
 static void tan_reset(void);
+static void night_win_free(int slot);
+static void night_win_reset(void);
 static void tex_destroy(int slot){
     if (!g_tex[slot].used) return;
     g_tex[slot].used = 0;
@@ -887,6 +1061,7 @@ void r_tfree(uint32_t t){
     glass_flush();
     close_draw();
     tan_free((int)t - 1);
+    night_win_free((int)t - 1);
     tex_destroy((int)t - 1);
 }
 void pu_text_reset(int free_handles);
@@ -897,6 +1072,7 @@ void r_treset(void){
     for (int i = 0; i < LFB_SLOT; i++) tex_destroy(i);
     g_bound = 0;
     tan_reset();
+    night_win_reset();
 }
 void r_settexture(uint32_t t){ g_bound = (t && t < LFB_SLOT + 1u && g_tex[t - 1].used) ? (int)t : 0; }
 
@@ -1165,6 +1341,115 @@ static float tan_voffset(int bound){
     const TanEntry *e = &g_tan[g_tan_of[bound - 1] - 1];
     return e->kind == 2 ? (float)(tan_ticks() & 0x3FF) * e->scroll : 0.0f;     /* whole repeats at the wrap */
 }
+/* ---- NIGHT3: the lit windows of a converted NFS4 track (runtime/pu_night.c windows_parse, tools/night_colours.py window_maps).
+ * Per wall texture (its DTEX name: the FSH tag) a window map: the lit window's colour, alpha on the panes that NFS4's night
+ * textures cut open. One texture slot per map (mips as every texture), made when its wall is uploaded; bound as the wall
+ * draws' second texture while the track's night k is above 0 (game_state), renderer.ts shade_ lays it over the lit wall by k
+ * (emissive, before the fog). By day nothing is bound and nothing changes.
+ * NIGHT4 (mode 1, r_night_daymaps): a night track's day texture, the same way under its name; bound while k is below 1,
+ * shade_ takes its colour for the texture's by 1 - k (lit like the texture; the texture's own alpha stays). ---- */
+typedef struct { char tag[4]; int w, h, slot, mode; uint32_t *rgba; } NightWin;
+static NightWin *g_nw;
+static char g_nw_tag[MAX_TEX][4];          /* each slot's DTEX name, as uploaded */
+static short g_nw_of[MAX_TEX];             /* its window map + 1 */
+static int night_win_find(const char *tag){
+    for (int i = 0; i < g_nnw; i++) if (!memcmp(g_nw[i].tag, tag, 4)) return i + 1;
+    return 0;
+}
+static int night_win_make(NightWin *e){
+    if (e->slot && g_tex[e->slot - 1].used) return e->slot;
+    const uint32_t t = r_talloc(e->w, e->h, 6, 0, 0);
+    if (!t) return 0;
+    memset(g_nw_tag[t - 1], 0, 4); g_nw_of[t - 1] = 0;
+    upload_chain((int)t - 1, e->rgba);
+    e->slot = (int)t;
+    return e->slot;
+}
+/* a wall of the map's shape under its name: the map (a stale name on another picture keeps none) */
+static int night_win_match(int slot){
+    const int i = g_nnw && g_nw_tag[slot][0] ? night_win_find(g_nw_tag[slot]) : 0;
+    if (!i) return 0;
+    NightWin *e = &g_nw[i - 1];
+    if (g_tex[slot].w * e->h != g_tex[slot].h * e->w || !night_win_make(e)) return 0;
+    return i;
+}
+/* NIGHT4: the day backdrop of tools/day_sky.py (the sky's textures come without a DTEX name): the lowest blue bit of row 0's
+ * first 32 texels (transparent sky) spells NHZ4 */
+static int g_horz_mark;
+static int horz_marked(const uint32_t *rgba, int w, int h){
+    if (w < 32 || h < 2) return 0;
+    uint32_t m = 0; for (int k = 0; k < 32; k++) m |= ((rgba[k] >> 16) & 1u) << k;
+    return m == 0x4E485A34u;
+}
+static void night_win_upload(int slot){
+    memset(g_nw_tag[slot], 0, 4);
+    if (g_horz_mark) memcpy(g_nw_tag[slot], "horz", 4);
+    else if (g_tex_name[0] && g_tex_name[0] != '?') memcpy(g_nw_tag[slot], g_tex_name, 4);
+    const int had = g_nw_of[slot];
+    g_nw_of[slot] = (short)night_win_match(slot);
+    if (g_nw_of[slot] && !had){ static int lg = -1; if (lg < 0){ const char *e = getenv("NIGHTWIN_LOG"); lg = e && *e && *e != '0'; }
+        if (lg) fprintf(stderr, "[night] window map %.4s on texture %d (%dx%d)\n", g_nw_tag[slot], slot + 1, g_tex[slot].w, g_tex[slot].h); }
+}
+static void night_win_free(int slot){ g_nw_of[slot] = 0; memset(g_nw_tag[slot], 0, 4); }
+static void night_win_reset(void){
+    memset(g_nw_of, 0, sizeof g_nw_of); memset(g_nw_tag, 0, sizeof g_nw_tag);
+    for (int i = 0; i < g_nnw; i++) g_nw[i].slot = 0;             /* r_treset destroyed them with the rest */
+}
+static int night_win_bind(int tex, int *mode){
+    const int i = g_nw_of[tex - 1];
+    if (!(i && g_nw[i - 1].slot && g_tex[g_nw[i - 1].slot - 1].used)) return 0;
+    *mode = g_nw[i - 1].mode;
+    return g_nw[i - 1].slot;
+}
+/* n maps { char tag[4], u16 w, u16 h, w x h BGRA } added to the list as mode `mode`; the count added */
+static int night_maps_add(int n, const uint8_t *maps, int mode){
+    NightWin *nw = realloc(g_nw, (size_t)(g_nnw + n) * sizeof *g_nw);
+    if (!nw) return 0;
+    g_nw = nw;
+    const uint8_t *p = maps;
+    int added = 0;
+    for (int i = 0; i < n; i++){
+        NightWin *e = &g_nw[g_nnw];
+        memset(e, 0, sizeof *e);
+        memcpy(e->tag, p, 4); e->w = p[4] | p[5] << 8; e->h = p[6] | p[7] << 8; e->mode = mode; p += 8;
+        const int px = e->w * e->h;
+        if ((e->rgba = malloc((size_t)px * 4))){
+            for (int k = 0; k < px; k++){ const uint8_t *q = p + k * 4; e->rgba[k] = (uint32_t)q[2] | (uint32_t)q[1] << 8 | (uint32_t)q[0] << 16 | (uint32_t)q[3] << 24; }
+            g_nnw++; added++;
+        }
+        p += (size_t)px * 4;
+    }
+    return added;
+}
+static int night_maps_rematch(void){
+    int early = 0;
+    for (int s = 0; s < LFB_SLOT; s++) if (g_tex[s].used && (g_nw_of[s] = (short)night_win_match(s))) early++;
+    return early;
+}
+/* from runtime/pu_night.c: n maps { char tag[4], u16 w, u16 h, w x h BGRA } (checked there), or none */
+void r_night_windows(int n, const uint8_t *maps, float gain){
+    if (g_nnw){ glass_flush(); close_draw(); }
+    for (int i = 0; i < g_nnw; i++){
+        if (g_nw[i].slot && g_tex[g_nw[i].slot - 1].used) tex_destroy(g_nw[i].slot - 1);
+        free(g_nw[i].rgba);
+    }
+    free(g_nw); g_nw = NULL; g_nnw = 0;
+    memset(g_nw_of, 0, sizeof g_nw_of);
+    g_nw_gain = gain;
+    if (n <= 0 || !maps) return;
+    night_maps_add(n, maps, 0);
+    /* walls uploaded before the track's CRP was read */
+    const int early = night_maps_rematch();
+    fprintf(stderr, "[night] window maps: %d (%d walls uploaded already)\n", g_nnw, early);
+}
+/* NIGHT4 (runtime/pu_night.c windows_parse): a night track's day textures, added to the maps (r_night_windows clears them) */
+void r_night_daymaps(int n, const uint8_t *maps){
+    if (n <= 0 || !maps) return;
+    glass_flush(); close_draw();
+    const int got = night_maps_add(n, maps, 1);
+    const int early = night_maps_rematch();
+    fprintf(stderr, "[night] day textures: %d (%d uploaded already)\n", got, early);
+}
 int paint_map(uint32_t data, int w, int h, int fmt, uint8_t *rg);
 static long g_frames;
 /* GLASSLOG=1 (debug): the car glass pages' draws and the game's reflection pass over the car pages, each new kind once: texture,
@@ -1204,6 +1489,7 @@ void r_tupdate(uint32_t t, uint32_t data, int palette){
     const int slot = (int)t - 1, w = g_tex[slot].w, h = g_tex[slot].h, n = w * h;
     uint32_t *rgba = malloc((size_t)n * 4);
     to_rgba(g_mem + data, rgba, w, h, g_tex[slot].fmt);
+    g_horz_mark = horz_marked(rgba, w, h);
     const int lane = lane_marked(rgba, w, h);
     if (!lane) dilate(rgba, w, h);
     int cutout, clear, mid, solid;
@@ -1233,6 +1519,7 @@ void r_tupdate(uint32_t t, uint32_t data, int palette){
     upload_chain(slot, rgba);
     free(rgba);
     tan_upload(slot);
+    night_win_upload(slot);
     /* runtime/pu_paint.c: a car page's paint map or a glass page's glass map, RG8 */
     const uint32_t bytes = (uint32_t)n * 2u;
     uint8_t *rg = malloc(bytes);
@@ -1358,6 +1645,9 @@ void r_setvideomode(int w, int h, int bpp){
     glass_flush();
     pu_text_reset(1);
     g_race = bpp == 32 && w > 640;         /* the frontend is 640x480x32 too (patches), the race never (pu_hooks.c) */
+    /* LM1: the light of the hour is the race HUD's (pu_lemans.c light_update); after a night race it stayed on into the next
+     * race's loading screen (user 2026-12-15: a dim loading map), so every mode switch drops it until the HUD sets it again */
+    g_dl_on = 0; g_mist = 0.0f; g_mist_sky = 0.0f; g_dome_on = 0; g_rain_lit_on = 0;
     g_st[THRASH_STATE_SCREEN_WIDTH] = w; g_st[THRASH_STATE_SCREEN_HEIGHT] = h;
     if (w > 0 && h > 0 && (w != g_lw || h != g_lh)){ close_draw(); g_lw = w; g_lh = h; g_cube_faces = 0; g_s_video = 0; g_clipvalid = 0; }   /* the old clip is the old mode's: the loading screen comes before the next THRASH_clip */
 }
@@ -1634,6 +1924,39 @@ void r_capture_mips(int face){
 void r_cube_reset(void){ g_cube_faces = 0; }
 void r_capture_phase(int clear_alpha, int opaque_gain){ g_cap_clear = clear_alpha; g_cap_opaque = opaque_gain; }
 void r_capture_sun(int on){ g_cap_sun = on; }
+/* FW1 (runtime/pu_fireworks.c, from the sky pass): world segments as NFS4 draws its fireworks' sparks, each a thin triangle (start,
+ * end, end moved width pixels at 480 lines right and down), through the race camera (cam = the eye: the sky pass moved the view's to
+ * the origin). Additive, no fog, at the far depth with no depth write: the world drawn after the sky covers them; the night leaves
+ * additive draws alone. seg: n x (x0 y0 z0 x1 y1 z1); col: n x (start / end ARGB, the moved corner's ARGB). Not in a cube face. */
+void r_fx_streaks(const float *seg, const uint32_t *col, int n, const float *cam, float width){
+    if (!g_race || g_cap || g_hud_w0 || n <= 0) return;
+    float u[UNI]; memset(u, 0, sizeof u);
+    paint_uniform(u);
+    if (fabsf(u[28]) < 1e-6f || fabsf(u[29]) < 1e-6f || fabsf(u[34]) < 1e-6f || fabsf(u[35]) < 1e-6f) return;
+    DrawState d; memset(&d, 0, sizeof d);
+    d.blend = 1; d.zcmp = 3; d.zwrite = 0; d.cull = 0; d.topo = 0; d.colorwrite = 1; d.tex = 0; d.filter = 1;
+    const float wpx = width * (float)g_lh / 480.0f;
+    DV v[3 * 96]; int k = 0;
+    for (int i = 0; i < n; i++){
+        DV p[2]; int ok = 1;
+        for (int e = 0; e < 2 && ok; e++){
+            const float *s = seg + 6 * i + 3 * e;
+            const float r[3] = { s[0] - cam[0], s[1] - cam[1], s[2] - cam[2] };
+            const float depth = u[24] * r[0] + u[25] * r[1] + u[26] * r[2];
+            if (!(depth > 1.0f)){ ok = 0; break; }
+            const float rx = u[16] * r[0] + u[17] * r[1] + u[18] * r[2], ry = u[20] * r[0] + u[21] * r[1] + u[22] * r[2];
+            memset(&p[e], 0, sizeof p[e]);
+            p[e].x = (rx / depth * u[28] + u[30]) * u[34] + u[32];
+            p[e].y = (u[31] - ry / depth * u[29]) * u[35] + u[33];
+            p[e].z = 0.99999f; p[e].w = 1.0f / depth; p[e].color = col[2 * i];
+        }
+        if (!ok) continue;
+        v[k] = p[0]; v[k + 1] = p[1]; v[k + 2] = p[1];
+        v[k + 2].x += wpx; v[k + 2].y += wpx; v[k + 2].color = col[2 * i + 1];
+        if ((k += 3) == 3 * 96){ submit(v, k, &d); k = 0; }
+    }
+    if (k) submit(v, k, &d);
+}
 int r_window_mode(int *w, int *h){
     *w = __atomic_load_n(&g_ring.win_w, __ATOMIC_ACQUIRE); *h = __atomic_load_n(&g_ring.win_h, __ATOMIC_ACQUIRE);
     return *w > 640 && *h > 480;

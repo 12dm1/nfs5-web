@@ -247,3 +247,27 @@ $<HTMLInputElement>('restore-file').addEventListener('change', async ev => {
   } catch (e) { say('', e instanceof Error ? e.message : String(e)); }
 });
 void refresh();
+
+// NOW1: playing now / online / last online race (web/server.mjs /api/now), every 30 s while the page is shown
+{
+  const ago = (s: number) => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago`
+    : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+  const show = async () => {
+    if (document.hidden) return;
+    try {
+      const r = await fetch('/api/now', { cache: 'no-store' });
+      if (!r.ok) return;
+      const v = await r.json() as { playing: number; online: number | null; lastRace: number | null };
+      $('now-play').textContent = String(v.playing);
+      $('now-play').parentElement!.classList.toggle('live', v.playing > 0);
+      $('now-on').textContent = v.online === null ? '-' : String(v.online);
+      $('now-on').parentElement!.classList.toggle('live', (v.online ?? 0) > 0);
+      $('now-last-w').hidden = v.lastRace === null;
+      if (v.lastRace !== null) $('now-last').textContent = ago(v.lastRace);
+      $('now-last-w').classList.toggle('live', v.lastRace !== null && v.lastRace < 600);
+      $('now').hidden = false;
+    } catch { /* the block stays hidden */ }
+  };
+  void show(); setInterval(show, 30e3);
+  document.addEventListener('visibilitychange', () => { void show(); });
+}
