@@ -17,7 +17,7 @@ uint32_t pu_guest_call(CPU *c, uint32_t fn, uint32_t ecx, const uint32_t *args, 
 int opp_similar_full_build(const uint8_t *part_table, int part_count, const char *sim_dir, const uint8_t *rec, int16_t *ids, int cap);
 
 #define SCREENS     0x0065B928u
-#define TEXT_ID     30110u
+#define TEXT_ID     30190u   /* not 30101..30111 (PUR-W + LM2 strings, runtime/pu_pur.c) */
 #define ALL_CARS    0x006919E8u
 #define GARAGE      0x00691DF8u
 #define TRN_TABLE   0x00691E58u
