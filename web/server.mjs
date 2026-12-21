@@ -47,7 +47,8 @@ async function nowInfo() {
   const now = Date.now();
   for (const [k, t] of here) if (now - t > 150e3) here.delete(k);
   const o = await onlineStatus();
-  return { playing: here.size, online: o ? (o.tabs ?? o.players?.length ?? 0) : null,
+  // online = signed in to the online lobby (every game page opens the /lan socket at its start, so tabs != online players)
+  return { playing: here.size, online: o ? (o.players?.length ?? 0) : null,
            lastRace: o && o.lastRace ? Math.max(0, Math.round((now - o.lastRace) / 1000)) : null };
 }
 // EA's official add-on cars (928 GTS, 959, 911 GT2, 911 GT3: their files as the packages install them, with the 928
@@ -147,7 +148,7 @@ function handle(req, res) {
     return;
   }
   // NOW1: "playing now" on the PLAY page. An open game page says it is here once a minute (a random id, nothing else kept);
-  // /now.json: game pages seen in the last 150 s, pages in online mode and the last online race (the online server's /status:
+  // /now.json: shown game pages seen in the last 150 s, players signed in to the online lobby and the last online race (the online server's /status:
   // --online-status on the site, else this server's own)
   if (p === '/here' && req.method === 'POST') {
     let b = '';

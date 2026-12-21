@@ -23,8 +23,10 @@ setGfxForTest(q.get('gfx'));
 {
   const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
   sessionStorage.setItem('here', id);
-  const here = () => { void fetch('/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
+  // only while the tab is shown: a game left in a background tab is not someone playing
+  const here = () => { if (!document.hidden) void fetch('/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
   here(); setInterval(here, 60e3);
+  document.addEventListener('visibilitychange', here);
 }
 const statusEl = document.getElementById('status')!;
 const canvas = document.getElementById('game') as HTMLCanvasElement;
