@@ -23,7 +23,7 @@ setGfxForTest(q.get('gfx'));
 {
   const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
   sessionStorage.setItem('here', id);
-  const here = () => { void fetch('/api/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
+  const here = () => { void fetch('/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
   here(); setInterval(here, 60e3);
 }
 const statusEl = document.getElementById('status')!;

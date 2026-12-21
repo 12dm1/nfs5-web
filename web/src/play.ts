@@ -248,14 +248,14 @@ $<HTMLInputElement>('restore-file').addEventListener('change', async ev => {
 });
 void refresh();
 
-// NOW1: playing now / online / last online race (web/server.mjs /api/now), every 30 s while the page is shown
+// NOW1: playing now / online / last online race (web/server.mjs /now.json), every 30 s while the page is shown
 {
   const ago = (s: number) => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago`
     : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
   const show = async () => {
     if (document.hidden) return;
     try {
-      const r = await fetch('/api/now', { cache: 'no-store' });
+      const r = await fetch('/now.json', { cache: 'no-store' });
       if (!r.ok) return;
       const v = await r.json() as { playing: number; online: number | null; lastRace: number | null };
       $('now-play').textContent = String(v.playing);

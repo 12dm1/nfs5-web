@@ -32,7 +32,7 @@ const online = createOnline({ dataDir: DATA, carsJson: arg('cars', 'M:/Games/nfs
 // A copy of the game without the menu music (GameData/Music is optional at install time): this folder takes its place.
 const MUSIC = arg('music', path.join(ROOT, 'out/save/gamedata/music'));
 const MOD = arg('mod', path.join(ROOT, 'out/mod'));
-// NOW1 (the /api/now route below)
+// NOW1 (the /now.json route below)
 const here = new Map();
 const ONLINE_STATUS = arg('online-status', '');
 let onlineCache = { t: 0, v: null };
@@ -147,9 +147,9 @@ function handle(req, res) {
     return;
   }
   // NOW1: "playing now" on the PLAY page. An open game page says it is here once a minute (a random id, nothing else kept);
-  // /api/now: game pages seen in the last 150 s, pages in online mode and the last online race (the online server's /status:
+  // /now.json: game pages seen in the last 150 s, pages in online mode and the last online race (the online server's /status:
   // --online-status on the site, else this server's own)
-  if (p === '/api/here' && req.method === 'POST') {
+  if (p === '/here' && req.method === 'POST') {
     let b = '';
     req.on('data', d => { if (b.length < 64) b += d; });
     req.on('end', () => {
@@ -159,7 +159,7 @@ function handle(req, res) {
     });
     return;
   }
-  if (p === '/api/now') {
+  if (p === '/now.json') {
     nowInfo().then(v => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); },
                    () => { res.writeHead(500); res.end(); });
     return;
