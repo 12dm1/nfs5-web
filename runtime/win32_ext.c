@@ -1976,8 +1976,13 @@ int win32_ext_call(CPU *c, const char *n, uint32_t *out){
         ts_set(TS_WAITM, cnt && parr && mem_is_committed(parr+3) ? MR32(parr) : 0u);
         for (uint32_t i=0;i<cnt && i<64;i++) obj_get(MR32(parr+4u*i));   /* looked up under the guest lock: obj_reclaim */
         guest_yield_begin();
-        uint32_t got=0x102u;
-        for (int spin=0; spin<200; spin++){
+        uint32_t got=0x102u, known=0;
+        for (uint32_t i=0;i<cnt && i<64;i++) known += obj_get(MR32(parr+4u*i)) != 0;
+        /* nfs5-web CONN: the time the game asks for counts (0055FA10 joins a thread in steps of 10 ms: 200 rounds of 1..30 ms each made
+         * leaving the lobby 5..19 s of frozen picture), and closed handles only are no wait at all */
+        const uint64_t w0 = gil_now_us();
+        if (cnt && !known) got = 0xFFFFFFFFu;                       /* WAIT_FAILED: ERROR_INVALID_HANDLE */
+        for (int spin=0; got==0x102u && spin<200; spin++){
             for (uint32_t i=0;i<cnt && i<64;i++){
                 Obj*o=obj_get(MR32(parr+4u*i));
                 if(o){ pthread_mutex_lock(&o->mtx);
@@ -1986,7 +1991,7 @@ int win32_ext_call(CPU *c, const char *n, uint32_t *out){
                        pthread_mutex_unlock(&o->mtx);
                        if(sig){ got=i; break; } }
             }
-            if (got!=0x102u || ms==0) break;
+            if (got!=0x102u || (ms!=0xFFFFFFFFu && gil_now_us() - w0 >= (uint64_t)ms*1000u)) break;
             struct timespec ts={0,1000000L}; nanosleep(&ts,0);
         }
         guest_yield_end();

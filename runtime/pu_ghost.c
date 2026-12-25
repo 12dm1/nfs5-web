@@ -8,6 +8,7 @@
  * Online: every BE car state this game sends for its own car or a bot (pu_net.c) carries the ghost in bit 7 of byte 2 (the
  * stock code leaves bytes 2..3 of the header unset: byte 2 is set to 0 first, PUR-W's siren bits stay bits 0..1); a received
  * one (0048F61E) with LAMP-NET's mark in its byte 3 sets the remote car's ghost for 1 s, renewed by every packet that says so.
+ * The car of a player who left an online race is one too, until it is taken off the road (HPNET1, pu_netrace.c pu_netrace_gone).
  *   ?env=GHOST=0 off   GHOST_S=<seconds> (3)   GHOST_LOG=1 (each pair solve skipped)   GHOST_TEST=<s> (test: the player's car is
  *   respawned at that race time)   GHOST_ALL=1 (test: every car is a ghost all race) */
 #include <math.h>
@@ -119,11 +120,12 @@ static int remote_ghost(uint32_t car, int32_t t){
     for (int i = 0; i < CARS_MAX; i++) if (g_rcar[i] == car) return g_rghost[i] && t - g_rseen[i] < REMOTE_HOLD;
     return 0;
 }
+int pu_netrace_gone(uint32_t car);
 int pu_ghost_on(uint32_t car){
     config();
     if (!g_on || !car_ok(car)) return 0;
     const int32_t t = now();
-    return g_all || local_ghost(car, t) || remote_ghost(car, t);
+    return g_all || local_ghost(car, t) || remote_ghost(car, t) || pu_netrace_gone(car);
 }
 static void ghost_start(uint32_t car, uint32_t from){
     const int32_t t = now();

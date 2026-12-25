@@ -41,7 +41,7 @@ static uint8_t g_mbox_mem[NET_MAILBOX_BYTES] __attribute__((aligned(64)));
 static net_mailbox *const g_mb = (net_mailbox *)g_mbox_mem;
 static int g_registered;
 
-#define QLEN 64
+#define QLEN 128
 typedef struct { uint32_t ip; uint16_t port; uint16_t len; uint8_t *data; } Dgram;
 typedef struct {
     int used, type, nonblock, bound, refused;
@@ -91,7 +91,19 @@ static int tx_frame(uint32_t kind, uint32_t dst_ip, uint16_t src_port, uint16_t 
     return 1;
 }
 
+/* QUALITY-2: after a stall of the line everything that waited comes in one go (140 datagrams a second in a race with bots): the queue was
+ * full after 0.46 s of it, what came last was dropped, the newest places of the cars and the game's reliable messages (sent again a
+ * second later).  A car state (the link's unreliable frame FFFE with a BE message) takes the place of the one of the same car that still
+ * waits: the queue never holds more than one per car. */
+static int state_key(const uint8_t *p, uint32_t n){ return n > 8 && p[0] == 0x3d && p[3] == 0xff && p[4] == 0xfe && p[7] == 0xbe ? p[8] : -1; }
 static void q_push(GS *s, uint32_t ip, uint16_t port, const uint8_t *p, uint32_t n){
+    static int conflate = -1;
+    if (conflate < 0){ const char *e = getenv("NET_CONFLATE"); conflate = !(e && *e == '0'); }
+    const int key = conflate ? state_key(p, n) : -1;
+    if (key >= 0) for (uint32_t i = s->qt; i != s->qh; i++){
+        Dgram *d = &s->q[i % QLEN];
+        if (d->len == n && d->port == port && d->ip == ip && state_key(d->data, d->len) == key){ memcpy(d->data, p, n); return; }
+    }
     if (s->qh - s->qt >= QLEN){ s->drop++; return; }
     Dgram *d = &s->q[s->qh % QLEN];
     d->data = malloc(n ? n : 1); memcpy(d->data, p, n); d->len = (uint16_t)n; d->ip = ip; d->port = port;

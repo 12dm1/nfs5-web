@@ -142,6 +142,7 @@ bool NetPursuit_Client();            // runtime/ext/pur_net_pursuit.cpp (online 
 bool NetPursuit_Active();
 void NetPursuit_LeaveRace();
 bool NetPursuit_RemoteSiren(int carIdx);
+void NetPursuit_SirenCars(bool on);  // HPNET1: the other police players' sirens, around the audio update
 inline bool RaceCars8_Enabled() { return true; }
 extern "C" int pur_race_mode(void);     // runtime/pu_ext.c: the online race mode (0 none, 1 PvP, 2 PvE, 3 career)
 int RaceModes_Current();             // the PC's numbers: 2 = hot pursuit

@@ -1,6 +1,6 @@
 // nfs5-web WEB3 development server: page + module + game files, with the COOP/COEP headers SharedArrayBuffer needs.
 //   node web/server.mjs [--port 8077] [--data M:/Games/nfs5_clean] [--exe out/PORSCHE.EXE] [--mod out/mod] [--addons out/addon_cars] [--password x]
-//                       [--cloud <state folder>|off] [--cloud-quota-mb 2048] [--internal-port <n>]
+//                       [--cloud <state folder>|off] [--reports <folder>] [--cloud-quota-mb 2048] [--internal-port <n>] [--wasm out/web] [--net-sim <ms>,<jitter ms>,<stall %>]
 // /data-manifest + /data/<path>?b=<first block>&n=<blocks> are what web/src/host/io-worker.ts reads. The game files
 // come from the player's own folder and are never part of this repository. The patched EXE (./gen.sh) is served
 // as /data/PORSCHE.EXE in place of the folder's own.
@@ -9,12 +9,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOnline } from './online/vnet.mjs';
+import crypto from 'node:crypto';
 import { createCloud } from './cloud/cloud.mjs';
+import { createReports } from './cloud/reports.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.dirname(HERE);
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const PORT = +arg('port', 8077), DATA = arg('data', 'M:/Games/nfs5_clean'), EXE = arg('exe', path.join(ROOT, 'out/PORSCHE.EXE'));
 const DIST = path.resolve(arg('dist', path.join(HERE, 'dist')));
+const WASM = path.resolve(arg('wasm', path.join(ROOT, 'out/web')));   // nfs5.wasm + nfs5.json (tests: another build beside it, WEBOUT of web/build.sh)
 const PASSWORD = arg('password', '');
 const HOST = arg('host', '127.0.0.1');
 // --public: the public site (behind nginx): / = the PLAY page, /game = the game, no test endpoints, the file list is
@@ -26,14 +29,48 @@ const PUBLIC = process.argv.includes('--public');
 const CLOUD_DIR = arg('cloud', path.join(ROOT, 'out/cloud'));
 const cloud = CLOUD_DIR === 'off' ? null
   : createCloud({ dir: CLOUD_DIR, secure: PUBLIC, log: s => console.log(s), quotaBytes: +arg('cloud-quota-mb', 2048) * 1048576 });
+// BUG1 "Report a bug" on the PLAY page: POST /report, a file each in --reports (default: the cloud folder's reports/)
+let build = { m: 0, v: '' };
+function buildId() {                    // the first digits of the game module's SHA-256, as the release notes name a build
+  try {
+    const f = path.join(WASM, 'nfs5.wasm'), m = fs.statSync(f).mtimeMs;
+    if (m !== build.m) build = { m, v: crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 12) };
+  } catch { return ''; }
+  return build.v;
+}
+const reports = createReports({ dir: arg('reports', path.join(CLOUD_DIR === 'off' ? path.join(ROOT, 'out') : CLOUD_DIR, 'reports')),
+  log: s => console.log(s), identify: cloud ? req => cloud.identify(req) : null, version: buildId });
+const netSim = arg('net-sim', '') && arg('net-sim', '').split(',');   // tests: a real network's delay (vnet.mjs netSim)
 const online = createOnline({ dataDir: DATA, carsJson: arg('cars', 'M:/Games/nfspu_nglide/_mod/netserver/cars.json'),
+  stateFile: arg('state', ''),
   udpPort: +arg('udp', 0), logDir: arg('logs', path.join(ROOT, 'out/online')), verbose: process.argv.includes('--net-verbose'),
-  identify: cloud ? req => cloud.identify(req) : null, taken: cloud ? name => cloud.taken(name) : null });
+  identify: cloud ? req => cloud.identify(req) : null, taken: cloud ? name => cloud.taken(name) : null,
+  netSim: netSim ? { ms: +netSim[0] || 0, jitter: +netSim[1] || 0, stall: +netSim[2] || 0 } : null });
 // A copy of the game without the menu music (GameData/Music is optional at install time): this folder takes its place.
 const MUSIC = arg('music', path.join(ROOT, 'out/save/gamedata/music'));
 const MOD = arg('mod', path.join(ROOT, 'out/mod'));
+// FPS1: --perf-log <file>: the pages send one line per race about their machine (web/src/gpu/perf.ts RaceReport: frame rate, GPU name,
+// core count, picture size, track; no player, address or id), kept in this file. Without it nothing is asked for and /perf is not there
+const PERF_LOG = arg('perf-log', '');
+let perfBytes = 0; try { if (PERF_LOG) perfBytes = fs.statSync(PERF_LOG).size; } catch { /* new */ }
+const PERF_KEYS = { track: 's', role: 's', cars: 'n', s: 'n', fps: 'n', low: 'n', thread: 'n', gpu: 'n', page: 'n', hz: 'n', size: 's', scale: 'n', short: 'b', cube: 's', steps: 'n',
+                    adapter: 's', cores: 'n', mem: 'n', os: 's', gfx: 's', hours: 'b' };
+function perfLine(text) {
+  let j; try { j = JSON.parse(text); } catch { return null; }
+  if (!j || j.v !== 1) return null;
+  const o = { t: new Date().toISOString().slice(0, 16) };
+  for (const [k, t] of Object.entries(PERF_KEYS)) {
+    const v = j[k];
+    if (t === 'n' && Number.isFinite(v)) o[k] = v;
+    else if (t === 'b' && typeof v === 'boolean') o[k] = v;
+    else if (t === 's' && typeof v === 'string') o[k] = v.replace(/[^\w .,()\/@+-]/g, '').slice(0, 60);
+  }
+  return JSON.stringify(o) + '\n';
+}
 // NOW1 (the /now.json route below)
 const here = new Map();
+// tests (CONN): a planned restart on Windows, where a process gets no SIGTERM: <state file>.stop appears, the server saves and ends
+if (arg('state', '')) setInterval(() => { const f = arg('state', '') + '.stop'; if (fs.existsSync(f)) { fs.unlinkSync(f); online.save(); setTimeout(() => process.exit(0), 100); } }, 100);
 const ONLINE_STATUS = arg('online-status', '');
 let onlineCache = { t: 0, v: null };
 async function onlineStatus() {
@@ -81,6 +118,8 @@ function listFiles() {
   return [...files.values()].map(({ p, d, s, m }) => d ? { p, d } : { p, s, m });
 }
 const manifestNow = () => JSON.stringify({ files: listFiles(), blocks: { url: '/data/', size: BLOCK, max: MAX_RUN } });
+const readBuild = () => { try { return fs.readFileSync(path.join(DIST, 'build.txt'), 'utf8').trim(); } catch { return ''; } };
+const buildOnce = readBuild(), pageBuild = () => PUBLIC ? buildOnce : readBuild();
 const manifestOnce = PUBLIC ? manifestNow() : '';
 const manifest = () => PUBLIC ? manifestOnce : manifestNow();
 
@@ -147,6 +186,10 @@ function handle(req, res) {
     cloud.handle(req, res, u).catch(e => { console.log(`[cloud] ${e && e.stack || e}`); if (!res.headersSent) { res.writeHead(500); res.end(); } else res.destroy(); });
     return;
   }
+  if (p === '/report') {
+    reports.handle(req, res).catch(e => { console.log(`[reports] ${e && e.stack || e}`); if (!res.headersSent) { res.writeHead(500); res.end(); } else res.destroy(); });
+    return;
+  }
   // NOW1: "playing now" on the PLAY page. An open game page says it is here once a minute (a random id, nothing else kept);
   // /now.json: shown game pages seen in the last 150 s, players signed in to the online lobby and the last online race (the online server's /status:
   // --online-status on the site, else this server's own)
@@ -156,6 +199,16 @@ function handle(req, res) {
     req.on('end', () => {
       const id = b.trim();
       if (/^[a-z0-9]{8,32}$/.test(id) && (here.size < 50000 || here.has(id))) here.set(id, Date.now());
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ v: pageBuild() }));   // (main.ts: a new version?)
+    });
+    return;
+  }
+  if (PERF_LOG && p === '/perf' && req.method === 'POST') {
+    let b = '';
+    req.on('data', d => { if (b.length < 2048) b += d; });
+    req.on('end', () => {
+      const l = b.length < 2048 ? perfLine(b) : null;
+      if (l && perfBytes < 20e6) { perfBytes += l.length; fs.appendFile(PERF_LOG, l, () => {}); }
       res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end();
     });
     return;
@@ -166,7 +219,7 @@ function handle(req, res) {
     return;
   }
   // whether this is a development server (the page takes its test parameters, env= save= seed= log= lan=, only from one)
-  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC })); return; }
+  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC, perf: !!PERF_LOG })); return; }
   if (p === '/data-manifest') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); res.end(manifest()); return; }
   if (p.startsWith('/data/')) {
     const full = dataPath(p.slice(6));
@@ -192,7 +245,7 @@ function handle(req, res) {
     streamTo(res, fs.createReadStream(full));
     return;
   }
-  if (p === '/nfs5.wasm' || p === '/nfs5.json') { const f = path.join(ROOT, 'out/web', p.slice(1)); sendFile(res, f, TYPES[path.extname(f)], { 'Cache-Control': 'no-cache' }, req); return; }
+  if (p === '/nfs5.wasm' || p === '/nfs5.json') { const f = path.join(WASM, p.slice(1)); sendFile(res, f, TYPES[path.extname(f)], { 'Cache-Control': 'no-cache' }, req); return; }
   if (PUBLIC && p.startsWith('/test-')) { res.writeHead(404); res.end(); return; }      // (after /test-dev.json)
   // POST /test-log: the autotest page's lines (tools/ drive headless Chrome)
   if (p === '/test-log' && req.method === 'POST') { let s = ''; req.on('data', d => s += d); req.on('end', () => { process.stdout.write(s); res.end(); }); return; }

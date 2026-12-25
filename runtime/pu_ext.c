@@ -71,12 +71,16 @@ void sub_004e06d0(CPU *restrict c){
         }
         MR32(RACE_MODE_TABLE + 4u * RACE_MODES) = 0;
     }
-    const uint32_t id = MR32(c->esp + 4);
+    uint32_t id = MR32(c->esp + 4);
+    { uint32_t pu_lobby_string_id(CPU *c, uint32_t id);   /* "24 hours" online: the joiner's laps are the race time */
+      const uint32_t to = pu_lobby_string_id(c, id); if (to != id) MR32(c->esp + 4) = id = to; }
     { uint32_t pur_string(CPU *c, uint32_t id);      /* PUR-W: "hot pursuit..." (runtime/pu_pur.c) */
       uint32_t pu_demo_string(uint32_t id);            /* DEMO1 (runtime/pu_demo.c) */
       uint32_t pu_wing_string(uint32_t id);            /* PARTS1: the GT3 engine lid (runtime/pu_wing.c) */
+      uint32_t pu_lobby_string(uint32_t id);           /* HPNET1: the online lobby's list (runtime/pu_lobby.c) */
       uint32_t t = pur_string(c, id);
       if (!t) t = pu_demo_string(id);
+      if (!t) t = pu_lobby_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
@@ -351,10 +355,29 @@ static void car_packet_vel(uint32_t car){
         memcpy(g_mem + car + 0x33C + i * 4, &v, 4);
     }
 }
+/* HPNET1: two cars on exactly one spot.  The solve pushes a pair apart along the line between them, divided by its length without a
+ * look at it (00497FC5): 0/0, both cars are nowhere (NaN), a tick later every car is, and the search for the road under them
+ * (004A0CC7) never ends: the game stands still.  Every online pursuit did that when a player's game started 4 ticks after the
+ * driver's: two police cars of a roadblock were let out on one slice.  One of the two moves 2 cm to the side first; a car that is
+ * nowhere already takes nobody with it */
+static int pair_nowhere(uint32_t a, uint32_t b){
+    float p[3], q[3], d2 = 0.0f, sum = 0.0f;
+    memcpy(p, g_mem + a + 0x330, 12); memcpy(q, g_mem + b + 0x330, 12);
+    for (int i = 0; i < 3; i++){ d2 += (q[i] - p[i]) * (q[i] - p[i]); sum += fabsf(p[i]) + fabsf(q[i]); }
+    if (!(sum < 1e9f)) return 1;
+    if (d2 > 1e-6f) return 0;
+    float side[3];
+    memcpy(side, g_mem + a + 0x364, 12);
+    for (int i = 0; i < 3; i++) q[i] += side[i] * 0.02f;
+    memcpy(g_mem + b + 0x330, q, 12);
+    static int said;
+    if (said++ < 20) fprintf(stderr, "[ext] cars %u and %u are on one spot (tick %u): moved apart\n", MR32(a + 0x520u), MR32(b + 0x520u), MR32(0x00606AC4u));
+    return 0;
+}
 int pu_ghost_pair(uint32_t a, uint32_t b);
 void sub_004980d0(CPU *restrict c){
     const uint32_t a = MR32(c->esp + 4), b = MR32(c->esp + 8);
-    if (pu_ghost_pair(a, b)){ POP32(c->eip); return; }          /* GHOST1 (runtime/pu_ghost.c): a respawned car collides with nothing */
+    if (pu_ghost_pair(a, b) || pair_nowhere(a, b)){ POP32(c->eip); return; }   /* GHOST1 (runtime/pu_ghost.c): a respawned car collides with nothing */
     const int ra = car_remote(a), rb = car_remote(b);
     uint8_t own_a[12], own_b[12];
     if (ra){ memcpy(own_a, g_mem + a + 0x33C, 12); car_packet_vel(a); }
@@ -371,7 +394,9 @@ int host_pad_read(uint32_t *buttons, float *lx, float *rt, float *lt) __attribut
 void host_pad_rumble(float low, float high, int ms) __attribute__((weak));
 enum { PAD_A = 0, PAD_B = 1, PAD_X = 2, PAD_Y = 3, PAD_LB = 4, PAD_RB = 5 };    /* the standard mapping of the Gamepad API */
 static volatile int g_race_depth;
+static void pursuit_places(void);
 void sub_004152e0(CPU *restrict c){      /* the race loop: its screens are the race's, what runs outside it is the frontend */
+    if (MR32(0x00657424u) == 2u) pursuit_places();                       /* the replay: 00426A80 opens the results at its start */
     g_race_depth++;
     sub_004152e0_orig(c);
     g_race_depth--;
@@ -577,8 +602,26 @@ void pu_map_zoom(CPU *c){
 /* the options' rows (Camera.1..4: 0 bumper, 1 cockpit, 2 chase near, 3 chase far) and the race's cameras: row 3 is camera 3
  * (car's cycle 0,1,2,3) or 7 */
 static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <= 3 ? camera : -1; }
+/* OPT1: the game writes the profile when a race starts or the game is left by its own exit, so a key (or a sound level ...) changed
+ * in the options and a closed or reloaded tab lost it. Leaving the Options screen by its back button saves the profile, as the
+ * camera pick below does: at the frontend's next tick, when the screen's own handler is through. */
+#define PLAYER_NAME    0x00691DC8u     /* the profile in use (00501270) */
+static int g_options_open, g_options_save;
+uint32_t host_key_box(void) __attribute__((weak));      /* runtime/web/input_web.c */
+void pu_options_cmd(const char *cmd){          /* every menu command (runtime/pu_pur.c 0050D6D0), before the game's handler */
+    if (!strcmp(cmd, "OPTIONS")) g_options_open = 1;
+    else if (g_options_open && !strcmp(cmd, "GOBACK")){ g_options_open = 0; g_options_save = 1; }
+}
 /* the frontend's tick (004D2B80, a thiscall entry: eax and edx are free) */
 void pu_race_camera_fe(CPU *c){
+    /* a key box that waits for its new key (FEControllerSetupControl, flag 40h) is let go of with the old one: 004C7DA0, as after a key */
+    const uint32_t box = host_key_box ? host_key_box() : 0;
+    if (box && g_race_depth <= 0 && guest_readable(box) && MR32(box) == 0x005BAC84u && (MR32(box + 0x10Cu) & 0x40u)) guest_call(c, 0x004C7DA0u, box, NULL, 0);
+    if (g_options_save && g_race_depth <= 0){
+        g_options_save = 0;
+        if (MR8(PLAYER_NAME)) guest_call(c, SAVE_PROFILE, 0, NULL, 0);
+        fprintf(stderr, "[options] left: profile saved\n");
+    }
     if (g_cam_pick < 0 || g_race_depth > 0) return;
     uint32_t acc[4];
     for (int i = 0; i < 4; i++){
@@ -805,7 +848,16 @@ static float draw_x(void){
 /* TRK2 item 8 (user 2026-11-29): the converted NFS4 tracks take the game's own distance (on Snowy Ridge and others the far track
  * pieces float in the air), Hometown keeps the long one. Set at every 0044F1A0 call from the name Init_BWorld copied. */
 static int g_draw_stock;
-static float draw_scale(void){ return g_draw_stock ? 1.0f : draw_x(); }
+/* FPS1: there is no far half to give up on these tracks, so a race the game thread cannot hold takes DRAW_SHORT_STOCK of the game's own
+ * distance, in the race itself: over ~10 s, a smaller change than the track's own from slice to slice.
+ * The GT4 tracks have the long distance, and it costs the most there (Le Mans: 290,000 vertices a frame, 14 ms; 145,000 and 9 ms with the
+ * game's own). They and the converted ones are the 24 hours mode's tracks, one long race with no next one: the way from the long to the
+ * own distance is made in the race too, g_draw_gt4_k 1 -> 0 over ~10 s */
+#define DRAW_SHORT_STOCK 0.75f
+#define DRAW_GT4_FROM 20000.0f                  /* DRAW_MIN: the way starts where the long distance is, no step at its first frame */
+static float g_draw_stock_k = 1.0f, g_draw_gt4_k = 1.0f; static int g_draw_gt4;
+static float draw_scale(void){ const float x = draw_x(); return g_draw_stock ? g_draw_stock_k : g_draw_gt4 && g_draw_auto > 0 ? 1.0f + g_draw_gt4_k : x; }
+static float draw_ease(float k, float want, float step){ const float d = want - k; return k + (d > step ? step : d < -step ? -step : d); }
 #define DRAW_SCALE draw_scale()
 #define DRAW_MIN (draw_scale() >= 2.0f ? 20000.0f : 0.0f)
 /* The two object classes with fixed limits (600 and 700, squared, in 0047F890) scale along and never end before the rest, otherwise
@@ -824,10 +876,13 @@ void sub_0044f1a0(CPU *restrict c){      /* every race frame (00468A63) */
     { int r_draw_short(void);      /* a race (or its restart, or a replay) begins: the race clock 00606AC4 starts again */
       static uint32_t last_tick = 0xFFFFFFFFu;
       const uint32_t tick = MR32(0x00606AC4u);
-      if (tick < last_tick || last_tick == 0xFFFFFFFFu) g_draw_race = r_draw_short();
+      static int noauto = -1; if (noauto < 0){ const char *e = getenv("DRAW_AUTO"); noauto = e && *e == '0'; }
+      const int s = r_draw_short() && !noauto; const float want = s ? DRAW_SHORT_STOCK : 1.0f, want4 = s ? 0.0f : 1.0f;
+      g_draw_stock_k = draw_ease(g_draw_stock_k, want, 0.0005f); g_draw_gt4_k = draw_ease(g_draw_gt4_k, want4, 0.002f);
+      if (tick < last_tick || last_tick == 0xFFFFFFFFu){ g_draw_race = r_draw_short(); g_draw_stock_k = want; g_draw_gt4_k = want4; }
       last_tick = tick; }
 #endif
-    g_draw_stock = 0;
+    g_draw_stock = 0; g_draw_gt4 = !strcasecmp(name, "lemans") || !strcasecmp(name, "nurburg");
     if (strcasecmp(name, "hometown"))
         for (size_t i = 0; i < sizeof k_hs_tracks / sizeof *k_hs_tracks; i++) if (!strcasecmp(name, k_hs_tracks[i])) g_draw_stock = 1;
     float d;
@@ -835,13 +890,14 @@ void sub_0044f1a0(CPU *restrict c){      /* every race frame (00468A63) */
     const float d0 = d;
     d *= DRAW_SCALE;
     if (d < DRAW_MIN) d = DRAW_MIN;
+    if (g_draw_gt4 && g_draw_auto > 0 && g_draw_gt4_k < 1.0f && d0 > 1.0f && d0 < DRAW_GT4_FROM) d = d0 * powf(DRAW_GT4_FROM / d0, g_draw_gt4_k);
     memcpy(g_mem + c->esp + 4, &d, 4);
     sub_0044f1a0_orig(c);
     float drawn;
     memcpy(&drawn, g_mem + 0x006197CCu, 4);
     draw_limits(drawn);
     static float last = -1.0f;
-    if (drawn != last){ last = drawn; fprintf(stderr, "[draw] track '%s' distance %.0f -> %.0f (x%.2f)\n", name, d0, drawn, DRAW_SCALE); }
+    if (g_draw_gt4 ? fabsf(drawn - last) >= last * 0.25f : g_draw_stock ? fabsf(drawn - last) >= 5.0f : drawn != last){ last = drawn; fprintf(stderr, "[draw] track '%s' distance %.0f -> %.0f (x%.2f)\n", name, d0, drawn, DRAW_SCALE); }
 }
 /* 0044E324, 0044EC58: the mode setters, just after the screen size was written */
 static void rects_forget(void);
@@ -1162,11 +1218,36 @@ static void race_reshape(CPU *c){
      * back at that size by the side it sits on (r_hud_draw) */
     c->eax = eax; c->ecx = ecx; c->edx = edx;
 }
+/* HPNET1: a racer's position board in an online pursuit: the police players after all racers. The game (00415FC0, every step) places
+ * them by the road, so a police car that had overtaken was "Leader" and the first racer "position 2/4". The step's own work does not
+ * see it: +B48 is made anew at its start. */
+static void pursuit_order(void){
+    const uint32_t n = MR32(0x005E8AE8u), me = MR32(0x0065741Cu);
+    if (MR32(0x006573ECu) != 1u || MR32(0x006573E8u) != 3u || n > CARS_MAX || me >= n) return;
+    struct { uint32_t car, place; int cop; } r[CARS_MAX];
+    uint32_t racers = 0;
+    for (uint32_t i = 0; i < n; i++){
+        r[i].car = MR32(0x006CE480u + 4u * i);
+        if (!r[i].car) return;
+        r[i].place = MR32(r[i].car + 0xB48u); r[i].cop = (MR32(r[i].car + 0x52Cu) & 0x200u) != 0;
+        if (!r[i].place || (i == me && r[i].cop)) return;                                               /* no order yet; a police player sees the road's */
+        racers += !r[i].cop;
+    }
+    for (uint32_t i = 0; racers < n && i < n; i++){
+        uint32_t before = r[i].cop ? racers : 0u;
+        for (uint32_t k = 0; k < n; k++) before += r[k].cop == r[i].cop && r[k].place < r[i].place;
+        MR32(r[i].car + 0xB48u) = before + 1u;
+    }
+}
 void sub_00414ff0(CPU *restrict c){
     struct timespec s0, s1; clock_gettime(CLOCK_MONOTONIC, &s0);
+    { void pu_netrace_late(void); pu_netrace_late(); }            /* an online race: the time this PC missed */
     sub_00414ff0_orig(c);
+    pursuit_order();
     clock_gettime(CLOCK_MONOTONIC, &s1);
     g_sim_ms += (s1.tv_sec - s0.tv_sec) * 1e3 + (s1.tv_nsec - s0.tv_nsec) / 1e6; g_sim_n++;
+    { void pu_netrace_step(CPU *), pu_probe_tick(CPU *);          /* HPNET1: an online race's results, driver and remote cars */
+      pu_netrace_step(c); pu_probe_tick(c); }
     pu_interp_step();
     race_reshape(c);
 }
@@ -1265,28 +1346,6 @@ static void race_wait_tick(void){
 }
 
 #ifdef __wasm__
-/* ---- In the browser the page owns the controls (web/src/input.ts: keyboard, the Gamepad API, touch.ts on a touch screen) and
- * puts the pad straight into the race's input packet (pu_pad_input), so the game's own controller setup has nothing to set up
- * there: the Options screen loses its Controllers tab. A read of FEData/Layouts/optiontabs.lay gets "state=hidden" (same length)
- * in the section of the tab whose panel is ID_controllers_panel; the game knows that state (carsetup.lay uses it).
- * ?env=CONTROLS_TAB=1 keeps the tab. ---- */
-static void patch_option_tabs(char *p, long len){
-    static int keep = -1; if (keep < 0){ const char *e = getenv("CONTROLS_TAB"); keep = e && *e && *e != '0'; }
-    if (keep) return;
-    static const char panel[] = "panel=ID_controllers_panel", state[] = "state=normal", sect[] = "[section.";
-    for (long i = 0; i + (long)sizeof panel - 1 <= len; i++){
-        if (strncasecmp(p + i, panel, sizeof panel - 1)) continue;
-        for (long k = i; k >= 0; k--){
-            if (!strncmp(p + k, sect, sizeof sect - 1)) break;                  /* the tab's section has no plain state */
-            if (k + (long)sizeof state - 1 <= len && !strncmp(p + k, state, sizeof state - 1)){
-                memcpy(p + k, "state=hidden", sizeof state - 1);
-                fprintf(stderr, "[controls] the Options screen's Controllers tab is hidden (the page has the controls)\n");
-                return;
-            }
-        }
-        return;
-    }
-}
 /* ---- RES1: the browser picks the race's resolution (the window's size, web/src/adaptive-res.ts; the race mode is forced in
  * pu_hooks.c race_mode), so the graphics options lose their Resolution row: in FEData/Layouts/graphicsettings.lay the
  * row of the Graphics.Resolutions combo box (the box, its label and the row's two rectangles: the sections at its height)
@@ -1355,6 +1414,36 @@ static void patch_graphics_settings(char *p, long len){
     }
     fprintf(stderr, "[options] graphics options: the Resolution row hidden (%d controls), the rows under it moved up %d (%d controls)\n", hidden, step, moved);
 }
+/* ---- OPT1: the Options screen in the browser. The keyboard's keys are the game's own (Controllers > game controls and advanced
+ * controls: a click on a key's box, then the new key; kept in the profile). The gamepad and the touch controls are the page's
+ * (web/src/input.ts puts them straight into the race's input packet, pu_pad_input) and DirectInput here has no game device, so
+ * what sets one up is not offered: the force feedback and deadzone pages (controllertabs.lay; the predefined keys' button takes
+ * the first free place) and the "default controller" list, which has nothing but the keyboard (gamectrl.lay).
+ * Same-length edits as the files are read; ?env=OPTIONS_STOCK=1 keeps the stock files. ---- */
+static int options_stock(void){ static int on = -1; if (on < 0){ const char *e = getenv("OPTIONS_STOCK"); on = e && *e && *e != '0'; } return on; }
+static int lay_hide_at(char *p, const LaySection *sec, int n, int x, int y){
+    int hid = 0;
+    for (int k = 0; k < n; k++) if (sec[k].pos >= 0 && sec[k].x == x && sec[k].y == y) hid += lay_state(p, &sec[k], "hidden");
+    return hid;
+}
+static void patch_controller_tabs(char *p, long len){
+    if (options_stock()) return;
+    LaySection sec[16];
+    const int n = lay_sections(p, len, sec, 16);
+    int keys = -1;
+    for (int k = 0; k < n; k++) if (sec[k].pos >= 0 && sec[k].x == 456 && sec[k].y == 110 && !strncmp(p + sec[k].pos, "456,110", 7)) keys = k;
+    if (keys < 0){ fprintf(stderr, "[options] controllertabs.lay: not as expected, left alone\n"); return; }
+    /* the two buttons and the lines from the last two places down to the oval */
+    const int hid = lay_hide_at(p, sec, n, 413, 89) + lay_hide_at(p, sec, n, 499, 131) + lay_hide_at(p, sec, n, 456, 128) + lay_hide_at(p, sec, n, 499, 149);
+    memcpy(p + sec[keys].pos, "413,089", 7);
+    fprintf(stderr, "[options] controllers: force feedback and deadzone hidden (%d controls)\n", hid);
+}
+static void patch_game_controls(char *p, long len){
+    if (options_stock()) return;
+    static LaySection sec[80];
+    const int n = lay_sections(p, len, sec, 80);
+    for (int k = 0; k < n; k++) if (!strcmp(sec[k].acc, "Controller.AllControllers") && sec[k].x == 154) lay_state(p, &sec[k], "hidden");
+}
 #endif
 static int path_is(const char *path, size_t n, const char *name){     /* the file's name, any folder */
     const size_t k = strlen(name);
@@ -1366,7 +1455,8 @@ void pu_patch_read(const char *path, uint32_t buf, long got){
     if (got <= 0) return;
     const size_t n = strlen(path);
     char *p = (char *)g_mem + buf;
-    if (path_is(path, n, "optiontabs.lay")) patch_option_tabs(p, got);
+    if (path_is(path, n, "controllertabs.lay")) patch_controller_tabs(p, got);
+    else if (path_is(path, n, "gamectrl.lay")) patch_game_controls(p, got);
     else if (path_is(path, n, "graphicsettings.lay")) patch_graphics_settings(p, got);
 #else
     (void)path; (void)buf; (void)got;
@@ -1559,21 +1649,66 @@ void sub_005b0730(CPU *restrict c){
  * 0042C210(racer, race time +CD8, best lap +CFC, row); its table (+120h) has 6 columns of 32-byte cells (0042F080:
  * table + 4 + (row * 6 + column) * 32) and highlights the player's place through the table's vtable +8 (the place
  * +CD4, 1-based). A player who finished 9th or lower was not listed (user 2026-12-15): the player now takes the 8th
- * row with their own place in it ("12th"). Network races (mode 3) list the network players and are left alone. ---- */
+ * row with their own place in it ("12th"). A network race (mode 3) lists every racer: runtime/pu_netrace.c. ---- */
 void sub_0042c110_orig(CPU *);
+int pu_netrace_on(void); void pu_netrace_summary(CPU *c, uint32_t self);
 static void summary_no_lap(uint32_t table, uint32_t row){
     for (uint32_t col = 2; col < 6u; col++){
         char *t = (char *)g_mem + table + 4u + (row * 6u + col) * 32u;
         if (!strcmp(t, "26:02.48") || !strcmp(t, "00:00.00")) memcpy(t, "--:--.--", 9);
     }
 }
+/* HPNET1: a single player pursuit's page says who was arrested and how it ended for a police player, as an online one does
+ * (pu_netrace_summary). The game had a place and no time for the first, "1st" and the seconds till the last arrest for the other. */
+int pur_rules_end(int idx);                       /* 1 arrested, 2 the police won, 3 the police lost */
+/* Its places. The game (00416AC0) takes them from where the cars are on the road as the race ends: a police player who had lost was
+ * "1st" when in front, an arrested racer could be before one with a time. Now: the police that won, the racers with a time, those
+ * without, the arrested, the police that lost. */
+static void pursuit_places(void){
+    struct { uint32_t car; int group, key; } r[CARS_MAX];
+    int n = 0, any = 0;
+    if (MR32(0x006573E8u) == 3u) return;                                                               /* online: pu_netrace.c */
+    for (uint32_t i = 0; i < MR32(0x005E8AE8u) && i < CARS_MAX; i++){
+        const uint32_t car = MR32(0x006CE480u + 4u * i);
+        if (!car) continue;
+        const int end = pur_rules_end((int)MR32(car + 0x520u)), time = (int)MR32(car + 0xCD8u);
+        const int group = end == 2 ? 0 : end == 3 ? 4 : end == 1 ? 3 : time > 0 && time < 99999 ? 1 : 2;
+        const int key = group == 1 ? time : (int)MR32(car + 0xCD4u);
+        int at = n++;
+        for (; at > 0 && (r[at - 1].group > group || (r[at - 1].group == group && r[at - 1].key > key)); at--) r[at] = r[at - 1];
+        r[at].car = car; r[at].group = group; r[at].key = key;
+        any |= end;
+    }
+    for (int k = 0; any && k < n; k++) MR32(r[k].car + 0xCD4u) = (uint32_t)k + 1u;
+}
+static void summary_pursuit(uint32_t self, uint32_t table, uint32_t car, uint32_t row){
+    const int end = car ? pur_rules_end((int)MR32(car + 0x520u)) : 0;
+    if (!end || row >= 8u) return;
+    char *place = (char *)g_mem + table + 4u + row * 6u * 32u;
+    if (strncmp(place + 32, (const char *)g_mem + MR32(car + 0x558u) + 0x17Cu, 31)) return;           /* not this racer's row */
+    snprintf(place, 32, "%s", end == 1 ? "-" : "Cop");
+    snprintf(place + (MR8(self + 0x124u) ? 3 : 4) * 32, 32, "%s",                                      /* the race time: 0042C3F1 */
+             end == 1 ? "ARRESTED" : end == 2 ? "COPS WIN" : "COPS LOSE");
+}
 void sub_0042c110(CPU *restrict c){
     const uint32_t self = c->ecx;
+    if (MR32(0x006573E8u) == 3u && pu_netrace_on()){
+        const uint32_t arg = MR32(c->esp + 4);
+        pu_netrace_summary(c, self);
+        guest_call(c, 0x0041ADD0u, self, &arg, 1);
+        POP32(c->eip); c->esp += 4;
+        return;
+    }
     sub_0042c110_orig(c);
     const uint32_t me = MR32(0x0065741Cu), keep = c->eax, keep_d = c->edx, table = MR32(self + 0x120u);
     /* a racer with no lap done: the stock "no lap" values (26:02.48 = 99999 ticks for a bot, 00:00.00 for the player)
      * read as lap times; such a time cell (columns 2-5) shows --:--.-- instead */
     for (uint32_t row = 0; table && row < 8u; row++) summary_no_lap(table, row);
+    for (uint32_t i = 0; table && i < MR32(0x005E8AE8u) && i < CARS_MAX; i++){
+        const uint32_t r = MR32(0x006CE480u + 4u * i);
+        if (r) summary_pursuit(self, table, r, MR32(r + 0xCD4u) - 1u);
+    }
+    { void pu_probe_summary(uint32_t, int); pu_probe_summary(table, me < 32u && MR32(0x006CE480u + 4u * me) ? (int)MR32(MR32(0x006CE480u + 4u * me) + 0xCD4u) : -1); }
     if (MR32(0x006573E8u) == 3u || me >= 32u || MR32(0x005E8AE8u) <= me) return;
     const uint32_t car = MR32(0x006CE480u + 4u * me);
     if (!car || !table) return;
@@ -1587,6 +1722,7 @@ void sub_0042c110(CPU *restrict c){
     char t[16]; const int n = snprintf(t, sizeof t, "%d%s", place, suf);
     const uint32_t cell = table + 4u + (7u * 6u + 0u) * 32u;
     for (int i = 0; i <= n; i++) MR8(cell + (uint32_t)i) = (uint8_t)t[i];
+    summary_pursuit(self, table, car, 7u);
     const uint32_t row = 8u;
     guest_call(c, MR32(MR32(table) + 8u), table, &row, 1);
     c->eax = keep; c->edx = keep_d;

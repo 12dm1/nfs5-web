@@ -8,6 +8,8 @@ const VSIZE = 48, VERTEX_BUFFER = 24 << 20, UBO_ALIGN = 256, UBO_SLOTS = 65536 /
 
 import { gfxLines, gfxSamples } from '../quality';
 import { tune, loadTune, mountTunePanel } from './tune';
+import { GpuTimer } from './gputime';
+import type { GameSide } from './perf';
 
 const SHADER = /* wgsl */`
 struct U { screen: vec2f, alphaRef: f32, depthBias: f32, fogColor: vec4f, fogDensity: f32, fogScale: f32, hard: f32, lodBias: f32, em: vec4f,
@@ -136,6 +138,9 @@ fn beam(P: vec3f, N: vec3f, L0: vec3f, hi: f32) -> vec3f {
   // cutoff above the horizon
   let kick = mix(clamp(h, 0.0, 0.35), clamp(abs(h), 0.0, 0.35), tn.w0.z) * tn.h1.y;
   let cut = tn.h1.x + kick + hi * 0.05;
+  // FPS1: far above the cutoff nothing is left, the fringe either (exp(-16))
+  let z = (v - cut) / max(tn.h1.z, 0.002);
+  if (z > 4.0) { return vec3f(0.0); }
   let mask = smoothstep(cut + tn.h1.z, cut - tn.h1.z, v);
   let w = max(tn.h0.w, 0.01);
   // the vertical profile: a low beam's light sits just under the cutoff (the far road); the road under the bumper (far below
@@ -146,7 +151,6 @@ fn beam(P: vec3f, N: vec3f, L0: vec3f, hi: f32) -> vec3f {
   let spread = exp(-h * h / (2.0 * w * w)) * vert;
   let hv = v - (cut - 0.03);
   let hot = exp(-(h * h) / (2.0 * 0.09 * 0.09) - hv * hv / (2.0 * 0.02 * 0.02)) * tn.h1.w;
-  let z = (v - cut) / max(tn.h1.z, 0.002);
   let fringe = exp(-z * z) * spread * tn.h2.y * 0.35;
   let d2 = dot(d, d);
   let rng = tn.h0.z * (1.0 + hi);
@@ -163,9 +167,13 @@ fn headShadow(Pl: vec3f, Ll: vec3f) -> f32 {
   let n = min(i32(tn.nb.x), 16);
   let D = Pl - Ll;
   let len = length(D);
+  let lo = min(Pl, Ll); let hi = max(Pl, Ll);
   var vis = 1.0;
   for (var k = 0; k < n; k++) {
-    let c = tn.bx[3 * k]; let ax = tn.bx[3 * k + 1]; let ay = tn.bx[3 * k + 2];
+    let c = tn.bx[3 * k];
+    // FPS1: a box that cannot touch the ray (4 m from the middle holds every box of pu_head_boxes): most of them, for most pixels
+    if (any(c.xyz < lo - vec3f(4.3)) || any(c.xyz > hi + vec3f(4.3))) { continue; }
+    let ax = tn.bx[3 * k + 1]; let ay = tn.bx[3 * k + 2];
     let az = cross(ax.xyz, ay.xyz);
     let e = vec3f(c.w, ax.w, ay.w);
     let rp = Pl - c.xyz;
@@ -241,6 +249,8 @@ fn headAt(P: vec3f, N: vec3f, V: vec3f, ks: f32, rough: f32) -> vec4f {
   return vec4f((headCol() * acc.x + vec3f(0.35, 0.55, 1.0) * acc.y) * s, acc.z * s);
 }
 fn headlight(i: VO) -> vec3f {
+  // FPS1: every lamp off (a day race): nothing to add, and this runs for every pixel of the track
+  if (u.hp.w + u.hf.w <= 0.0 && tn.nl.x < 0.5) { return vec3f(0.0); }
   let q = max(i.uvq.z, 1e-6);
   let P = i.ray / q;
   let Nx = cross(dpdx(P), dpdy(P));
@@ -275,7 +285,7 @@ fn botLamps(P: vec3f, N: vec3f) -> f32 {
     // the height over the lamp and the side offset, per metre ahead
     let v = dot(d, U) / f;
     let h2 = max(d2 / (f * f) - 1.0 - v * v, 0.0);
-    if (h2 > 9.0 * w * w) { continue; }
+    if (h2 > 9.0 * w * w || v >= tn.h1.x + tn.h1.z) { continue; }      // above the cutoff: the mask is 0
     let mask = smoothstep(tn.h1.x + tn.h1.z, tn.h1.x - tn.h1.z, v);
     let dv = tn.h1.x - v;
     let vert = mix(0.12, 1.0, exp(-dv * dv / (2.0 * vb * vb)));
@@ -697,26 +707,29 @@ export function raceMode(): [number, number] {
 
 // The pixels the game's screen (lw x lh) is drawn at: the largest of its shape inside the window's real pixels, at most 2160 lines
 // (?rh=<lines> caps them). A window of another size changes only these; its shape changes the game's screen too (r_web.c r_reshape).
-function fitTarget(lw: number, lh: number): [number, number] {
+// scale: FPS1, a race the GPU cannot draw in time (perf.ts); under 540 lines only when the window is.
+function fitTarget(lw: number, lh: number, scale: number): [number, number] {
   const q = new URLSearchParams(location.search);
   const dpr = devicePixelRatio || 1, pw = Math.max(1, innerWidth * dpr), ph = Math.max(1, innerHeight * dpr);
   const aspect = lw / lh, cap = Math.min(gfxLines(), Number(q.get('rh') ?? 2160) || 2160);
-  const h = Math.max(480, Math.min(cap, Math.round(Math.min(ph, pw / aspect)))) & ~1;
+  const full = Math.max(480, Math.min(cap, Math.round(Math.min(ph, pw / aspect))));
+  const h = Math.max(Math.min(540, full), Math.round(full * scale)) & ~1;
   return [Math.max(2, Math.round(h * aspect / 2) * 2), h];
 }
 
-export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; shotVideo: boolean; }
+export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; shotVideo: boolean; }
 
-export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = []) {
+export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = [], gpuLoad = 0) {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('no WebGPU adapter');
-  const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize: VERTEX_BUFFER, maxTextureDimension2D: Math.min(8192, adapter.limits.maxTextureDimension2D), maxSamplersPerShaderStage: 16 } });
+  const device = await adapter.requestDevice({ requiredFeatures: adapter.features.has('timestamp-query') ? ['timestamp-query'] : [], requiredLimits: { maxBufferSize: VERTEX_BUFFER, maxTextureDimension2D: Math.min(8192, adapter.limits.maxTextureDimension2D), maxSamplersPerShaderStage: 16 } });
   const info = (adapter as unknown as { info?: { vendor?: string; architecture?: string; description?: string } }).info;
   log(`[gpu] WebGPU adapter: ${info?.vendor ?? '?'} ${info?.architecture ?? ''} ${info?.description ?? ''}`);
   device.addEventListener('uncapturederror', e => log('[gpu] error: ' + (e as GPUUncapturedErrorEvent).error.message));
   device.lost.then(i => log('[gpu] device lost: ' + i.message));
   const queue = device.queue;
+  const timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
   const ctx = canvas.getContext('webgpu')!;
   const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' });
@@ -763,7 +776,7 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
     if (!msTex) return;
     const att: GPURenderPassColorAttachment[] = [{ view: drawView, resolveTarget: colorView, loadOp: 'load', storeOp: 'store' }];
     if (bloom && bloom.msGlow) att.push({ view: bloom.glowDraw, resolveTarget: bloom.glowView, loadOp: glowClear ? 'clear' : 'load', storeOp: 'store', clearValue: [0, 0, 0, 0] });
-    enc.beginRenderPass({ colorAttachments: att }).end();
+    enc.beginRenderPass({ colorAttachments: att, timestampWrites: timer?.pass('scene') }).end();
   };
 
   // ?paintdbg=1..6: what the paint shader sees (1 paint mask: magenta paint, green stock; 2 normal; 3 environment; 4 vertex light; 5 keep/paint/sun visibility; 6 albedo)
@@ -972,7 +985,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     bloomF.set([tune.bloom, tune.gain, tune.streak, tune.wide, tune.sthr, tune.slen, 0, 0]);
     queue.writeBuffer(bloomBuf, 0, bloomF);
     const step = (pipe: GPURenderPipeline, group: GPUBindGroup, view: GPUTextureView, load: GPULoadOp = 'clear') => {
-      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+      const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: 'store', clearValue: [0, 0, 0, 0] }], timestampWrites: timer?.pass('bloom') });
       p.setPipeline(pipe); p.setBindGroup(0, group); p.draw(3); p.end();
     };
     step(bp.down, bloomGroups.down, bloom.av);           // glow -> a (quarter)
@@ -982,6 +995,12 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     step(bp.bv, bloomGroups.bv, bloom.av);               // b -> a (tight)
     step(bp.add, bloomGroups.wide, bloom.av, 'load');    // a += vertical(w) (wide halo)
     step(bp.comp, bloomGroups.comp, bloom.fv);
+  };
+  // gpuLoad (?gpuload=<n>, development servers): the composite pass 16n times more, a slower GPU for the tests; the cost goes with the pixels
+  const fakeLoad = (enc: GPUCommandEncoder) => {
+    if (!bloom || !bp || !bloomGroups) return;
+    const p = enc.beginRenderPass({ colorAttachments: [{ view: bloom.fv, loadOp: 'load', storeOp: 'store' }], timestampWrites: timer?.pass('bloom') });
+    p.setPipeline(bp.comp); p.setBindGroup(0, bloomGroups.comp); for (let k = 0; k < 16; k++) p.draw(3); p.end();
   };
   const genMips = (t: T) => {
     const enc = device.createCommandEncoder();
@@ -996,10 +1015,14 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   };
 
   const sab = memory.buffer as unknown as SharedArrayBuffer;
-  const ring = new Int32Array(sab, ptr, 6 + 3 * 8 + 2);
+  const ring = new Int32Array(sab, ptr, 6 + 3 * 8 + 2 + 3 + 4 + 1);
   const segCount = ring[1];
   let nextSeg = 0;
-  const stats: RendererStats = { jsSum: 0, jsMax: 0, gapMax: 0, slow: 0, submitMax: 0, frames: 0, segments: 0, draws: 0, lastDraws: 0, lastVerts: 0, textures: 0, shots: new Map(), shotNext: false, shotVideo: new URLSearchParams(location.search).has('shotvideo') };
+  const stats: RendererStats = { jsSum: 0, jsMax: 0, gapMax: 0, slow: 0, submitMax: 0, frames: 0, segments: 0, draws: 0, lastDraws: 0, lastVerts: 0, textures: 0, timer,
+    gaps: new Uint32Array(200), jsAll: 0, setScale: s => { scale = s; refit = true; },
+    game: { display: us => { ring[39] = us; }, flags: () => Atomics.load(ring, 34), frames: () => ring[32], workUs: () => ring[33],
+            track: () => { let t = ''; for (let i = 0; i < 16; i++) { const c = ring[35 + (i >> 2)] >> (i & 3) * 8 & 255; if (!c) break; t += String.fromCharCode(c); } return t.replace(/[^\w-]/g, ''); } },
+    adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, shotVideo: new URLSearchParams(location.search).has('shotvideo') };
   const shotSet = new Set(wantShots);
   let lw = 640, lh = 480;
   // the element takes the shape of the game's mode; the canvas behind it keeps its size, so a 4:3 menu fills the wide canvas and
@@ -1014,7 +1037,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   // for the game: the mode its next race starts with (r_web.c r_window_mode)
   // while the window's edge is dragged the targets stay: new ones once its size has held for REFIT_MS, the picture is scaled till then
   const REFIT_MS = 200;
-  let refit = true, refitAt = 0, frameStart = true;
+  let refit = true, refitAt = 0, frameStart = true, scale = 1;
   const putWindow = () => { const [w, h] = raceMode(); Atomics.store(ring, 30, w); Atomics.store(ring, 31, h); setShape(lw, lh); refit = true; refitAt = performance.now() + REFIT_MS; };
   putWindow();
   addEventListener('resize', putWindow);
@@ -1026,10 +1049,10 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   // new targets for the game's screen in this window; the old ones go after this segment's work
   const retarget = (toFree: GPUTexture[]) => {
     refit = false;
-    const [nw, nh] = fitTarget(lw, lh);
+    const [nw, nh] = fitTarget(lw, lh, scale);
     if (nw === W && nh === H) return;
     toFree.push(colorTex, depthTex); if (msTex) toFree.push(msTex);
-    W = nw; H = nh; canvas.width = W; canvas.height = H;
+    W = nw; H = nh; canvas.width = W; canvas.height = H; stats.W = W; stats.H = H;
     ({ colorTex, msTex, depthTex, colorView, depthView, drawView } = makeTargets());
     if (bloom) toFree.push(...bloom.all);
     bloom = makeBloom(); bloomGroups = makeBloomGroups(); glowClear = true;
@@ -1063,6 +1086,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
       pass = enc.beginRenderPass({
         colorAttachments: att,
         depthStencilAttachment: { view: capFace >= 0 ? cubeDepthView : depthView, depthLoadOp: load, depthClearValue: 1, depthStoreOp: 'store' },
+        timestampWrites: timer?.pass(capFace >= 0 ? 'cube' : 'scene'),
       });
       pass.setVertexBuffer(0, vbuf);
       pass.setBindGroup(2, capFace >= 0 ? dummyCubeGroup : cubeGroup);
@@ -1180,7 +1204,8 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
       writeTune();
       const bloomNow = !!bloomGroups && lw > 640;
       if (bloomNow) runBloom(enc);
-      const out = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+      if (bloomNow) for (let k = 0; k < gpuLoad; k++) fakeLoad(enc);
+      const out = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], timestampWrites: timer?.pass('present') });
       out.setPipeline(presentPipe); out.setBindGroup(0, bloomNow ? bloomGroups!.show : presentGroup); out.draw(3); out.end();
       glowClear = true;
       if (shotSet.has(frame) || stats.shotNext) {
@@ -1221,15 +1246,17 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         readBack = () => { void rb.mapAsync(GPUMapMode.READ).then(() => { finish(new Uint8Array(rb.getMappedRange()), row); rb.destroy(); }, () => { finish(null, 0); rb.destroy(); }); };
       }
     }
+    const timed = present && timer ? timer.frame(enc) : null;
     const ts = performance.now();
     queue.submit([enc.finish()]);
+    timed?.();
     const te = performance.now();
     if (te - ts > stats.submitMax) stats.submitMax = te - ts;
     frameJs += te - t0;
     frameStart = present;
     if (present) {
-      stats.jsSum += frameJs; if (frameJs > stats.jsMax) stats.jsMax = frameJs; frameJs = 0;
-      if (lastPresentAt) { const gap = te - lastPresentAt; if (gap > stats.gapMax) stats.gapMax = gap; if (gap > 25) stats.slow++; }
+      stats.jsSum += frameJs; stats.jsAll += frameJs; if (frameJs > stats.jsMax) stats.jsMax = frameJs; frameJs = 0;
+      if (lastPresentAt) { const gap = te - lastPresentAt; if (gap > stats.gapMax) stats.gapMax = gap; if (gap > 25) stats.slow++; stats.gaps[Math.min(199, gap | 0)]++; }
       lastPresentAt = te;
     }
     readBack?.();
@@ -1265,21 +1292,30 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         Atomics.add(ring, 5, 1);
         Atomics.notify(ring, 5);
         inflight++;
-        void queue.onSubmittedWorkDone().then(() => { inflight--; });
+        const t = performance.now();
+        void queue.onSubmittedWorkDone().then(() => { inflight--; stats.doneSum += performance.now() - t; });
         return;
       }
     }
   };
   let lastRaf = performance.now();
-  const onFrame = () => { lastRaf = performance.now(); requestAnimationFrame(onFrame); if (inflight < 3) drain(true); };
+  const onFrame = () => { lastRaf = performance.now(); requestAnimationFrame(onFrame); stats.rafs++; if (inflight < 3) drain(true); else stats.blocked++; };
   requestAnimationFrame(onFrame);
   // uploads while no display frame comes, and a page in the background: rAF stops there, the game must not. A visible page whose
   // display frames stop too (a sleeping monitor under headless Chrome) presents from here after 250 ms without one.
   let lastPresentCheck = performance.now();
-  setInterval(() => {
+  const noFrames = () => {
     const now = performance.now();
     drain((document.hidden || now - lastRaf > 250) && now - lastPresentCheck > 100);
     if (now - lastPresentCheck > 100) lastPresentCheck = now;
-  }, 4);
+  };
+  setInterval(noFrames, 4);
+  // the timers of a hidden page run once a second: the game waited that long for every frame, so its race stood and jumped for the others
+  {
+    const ticker = new Worker(new URL('/host/ticker.js', import.meta.url), { type: 'module', name: 'ticker' });
+    ticker.onmessage = noFrames;
+    const follow = () => ticker.postMessage(document.hidden ? 16 : 0);
+    document.addEventListener('visibilitychange', follow); follow();
+  }
   return stats;
 }

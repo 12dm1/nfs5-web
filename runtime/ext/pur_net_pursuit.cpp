@@ -1,12 +1,15 @@
 // nfs5-web PUR-W online: the PC wrapper's net_pursuit.cpp (NET2, _mod 6b84805; evidence docs/findings/NET2-network-hot-
 // pursuit.md in the PC mod). Hot Pursuit in an online race: MODE "Hot pursuit" (setup record 0x14 = 3, web/online/
 // netgather.mjs fills the racers up to 3 with bots). Every client appends the same cop cars at the network race build;
-// the game's creator (slot 0) runs them and sends their state with its own car state; the others apply it.
+// one player's game, the driver (the creator; when it leaves the next player, HPNET1 runtime/pu_netrace.c), runs them and
+// sends their state with its own car state; the others apply it.
 // Entered from runtime/pu_pur.c (pur_net_*), which the ON1 overrides in runtime/pu_net.c and the hooks call.
 #include "pur_compat.h"
 #include "pursuit_fx.h"
 #include "pursuit_rules.h"
 #include "../pu_cars.h"
+#include "../pu_netrace.h"
+#include "cop_ai.h"
 #include "opp_similar.h"
 #include <algorithm>
 #include <vector>
@@ -105,8 +108,10 @@ void CleanCopBlock(uint8_t* ci) {
     ci[0x13E] = ci[0x142] = 0x23;
     ci[0x14C] = 0x03;
     for (int o = 0x154; o <= 0x160; o += 4) *(float*)(ci + o) = 1.0f;   // 0000803F at +156/+15A/+15E/+162 (high halves)
-    static const uint8_t kPaint[16] = { 0x0B, 0x04, 0xFF, 0xFF, 0x0B, 0x04, 0xFF, 0xFF, 0x0B, 0x04, 0xFF, 0xFF, 0x75, 0xAB, 0xC6, 0xFF };
+    // HPNET1: the paint of a single player race's police car (dumped there): white, yellow stripe, black inside
+    static const uint32_t kPaint[4] = { 0xFFFFFFFFu, 0xFFFFFF00u, 0xFFFFFFFFu, 0xFF000000u };
     memcpy(ci + 0x218, kPaint, sizeof kPaint);
+    *(uint32_t*)(ci + 0x10) = 0xFFFFFFFFu;
     memset(ci + 0x32C, 0xFF, 0x1E0);
     memset(ci + 0x510, 0xFF, 4);
 }
@@ -125,6 +130,8 @@ const uint32_t kRealPhysics = 0x0049FD30, kHumanCtl = 0x004991E0, kPuppet = 0x00
 const uint32_t kResetPhysics = 0x0049E220;
 const uint32_t kRemotePre = 0x0049AF70;    // priority-6 task of a remote / human car
 const uint32_t kPlaceCop  = 0x00407890;    // cdecl(car, slice, dir, dir2, moving)
+const uint32_t kPull      = 0x004A0A40;    // cdecl(car): a remote car to the place of its last packet
+const uint32_t kSlices    = 0x00628BC0;    // -> the road: [0] the number of its slices
 
 int OwnSlot() {
     const int c = *(const int*)(uintptr_t)0x00628C70;
@@ -133,11 +140,19 @@ int OwnSlot() {
 
 uint32_t g_raceTick = 0xFFFFFFFF;
 bool g_remote[CARS_MAX];
+uint8_t g_chase[CARS_MAX];      // HPNET1: 1 a police car of the driver chases (its light bar is on), 2 it does not
 unsigned g_hostPackets = 0, g_clientPackets = 0;
+// HPNET1: a car's first packet changes its tasks and a police car's lets it out on the road: work for the main thread, between
+// two simulation steps (pur_net_pending).  Done where the packet comes in, on the network thread, it could fall into the middle
+// of a step that was going through those tasks
+struct Late { uint8_t want; uint8_t p[0x2C]; };      // want: 1 a police car (p = its packet), 2 a bot
+Late g_late[CARS_MAX];
 
 void NewRaceCheck() {
     const uint32_t tick = *(const uint32_t*)(uintptr_t)0x00606AC4;
-    if (tick < g_raceTick || g_raceTick == 0xFFFFFFFF) memset(g_remote, 0, sizeof g_remote);
+    if (tick < g_raceTick || g_raceTick == 0xFFFFFFFF) {
+        memset(g_remote, 0, sizeof g_remote); memset(g_chase, 0, sizeof g_chase); memset(g_late, 0, sizeof g_late);
+    }
     g_raceTick = tick;
 }
 
@@ -164,12 +179,50 @@ void MakeRemote(int car, int idx, const char* what) {
     if (g_log) Log("NET2: %s car %d is the host's now (tasks swapped %d)", what, idx, swapped);
 }
 
+// HPNET1: the way back. This game drives the car from now on: the AI's own tasks, no network target, and the AI starts from
+// where the car is and how fast it goes.
+const uint32_t kLateral = 0x004173C0, kLane = 0x00417680;   // cdecl(car): the car's place across the road (float), its lane
+void MakeLocal(int car, int idx, const char* what) {
+    const int list = *(const int*)(uintptr_t)kTaskList;
+    const int n = list ? *(const int*)(uintptr_t)(list + 4) : 0;
+    // 00410E5B: only an AI racer (flag 1) has the puppet at priority 6 too.  A police car keeps 0049AF70 there: it is what finds
+    // the road slice the car is at, and without it the car goes on steering for the place it was taken over at
+    const bool racer = (*(const uint32_t*)(uintptr_t)(car + 0x52C) & 1) != 0;
+    int swapped = 0;
+    for (int i = 0; i < n && i < 512; ++i) {
+        uint32_t* e = (uint32_t*)(uintptr_t)(list + 8 + i * 0x10);
+        if ((int)e[2] != car) continue;
+        if (e[1] == kRealPhysics || (e[1] == kRemotePre && racer)) { e[1] = kPuppet; ++swapped; }
+        else if (e[1] == kHumanCtl) { e[1] = kPuppetCtl; ++swapped; }
+    }
+    *(uint32_t*)(uintptr_t)(car + 0xE1C) = kPuppet;
+    *(uint32_t*)(uintptr_t)(car + 0xE14) = kPuppetCtl;
+    float* vel = (float*)(uintptr_t)(car + 0x33C);
+    const int16_t* pv = (const int16_t*)(uintptr_t)(car + 0x4A);       // the last packet's velocity, cm/s
+    for (int k = 0; k < 3; ++k) vel[k] = *(const int*)(uintptr_t)(car + 0x3C) ? pv[k] * 0.01f : 0.0f;
+    const float* fwd = (const float*)(uintptr_t)(car + 0x37C);
+    float speed = sqrtf(vel[0] * vel[0] + vel[2] * vel[2]);
+    if (vel[0] * fwd[0] + vel[2] * fwd[2] < 0.0f) speed = -speed;
+    *(float*)(uintptr_t)(car + 0xEC0) = *(float*)(uintptr_t)(car + 0xEB8) = speed;
+    const float lat = GCallF(kLateral, car);
+    *(float*)(uintptr_t)(car + 0xED0) = *(float*)(uintptr_t)(car + 0x1074) = *(float*)(uintptr_t)(car + 0xEB4) = lat;
+    *(uint32_t*)(uintptr_t)(car + 0x538) = GCall(kLane, car);
+    *(int*)(uintptr_t)(car + 0xDAC) = 0;
+    *(int*)(uintptr_t)(car + 0x3C) = 0;
+    *(int*)(uintptr_t)(car + 0x70) = 0;
+    *(int*)(uintptr_t)(car + 0xDA8) = 0;
+    g_remote[idx] = false;
+    if (g_log) Log("NET2: %s car %d is driven here now: %.0f km/h, %.1f m across the road (tasks swapped %d)", what, idx,
+                   (double)(speed * 3.6f), (double)lat, swapped);
+}
+
 } // namespace
 
 bool NetPursuit_Active() {
     return *(const int*)(uintptr_t)kGameType == 3 && *(const int*)(uintptr_t)kModeVar == kModeHotPursuit;
 }
-bool NetPursuit_Client() { return NetPursuit_Active() && OwnSlot() > 0; }
+// another player's game runs the police and the bots of this pursuit
+bool NetPursuit_Client() { return NetPursuit_Active() && !pu_net_driving(); }
 // the PC race mode numbers (0 PvP, 1 PvE, 2 hot pursuit) the PC pursuit code asks for
 int RaceModes_Current() {
     const int m = *(const int*)(uintptr_t)kModeVar;
@@ -194,6 +247,30 @@ bool NetPursuit_RemoteSiren(int carIdx) {
         }
     }
     return false;
+}
+
+// HPNET1: another police player's siren is heard. The game plays one for a car with the cop flag (+52C 20h) and its light
+// bar on (+ECC bit 2), 004A7080; a player's police car has another flag (200h). For the time of the audio update only.
+void NetPursuit_SirenCars(bool on) {
+    static struct { int car; uint32_t flags, bar; } kept[8];
+    static int n = 0;
+    if (!on) {
+        for (int i = 0; i < n; ++i) { *(uint32_t*)(uintptr_t)(kept[i].car + 0x52C) = kept[i].flags; *(uint32_t*)(uintptr_t)(kept[i].car + 0xECC) = kept[i].bar; }
+        n = 0;
+        return;
+    }
+    n = 0;
+    if (!NetPursuit_Active() || !pu_netrace_on()) return;          // in the menus the car list is the last race's
+    const int cars = *(const int*)(uintptr_t)kNumCars, me = PursuitRules_HumanCop();
+    for (int i = 0; i < cars && i < CARS_MAX && n < 8; ++i) {
+        const int car = *(const int*)(uintptr_t)(kCarTable + 4 * i);
+        if (!car || car == me || !(*(const uint32_t*)(uintptr_t)(car + 0x52C) & 0x200)) continue;
+        uint32_t& f = *(uint32_t*)(uintptr_t)(car + 0x52C);
+        uint32_t& b = *(uint32_t*)(uintptr_t)(car + 0xECC);
+        kept[n].car = car; kept[n].flags = f; kept[n].bar = b; ++n;
+        f |= 0x20;
+        b = NetPursuit_RemoteSiren(i) ? (b | 2u) : (b & ~2u);
+    }
 }
 
 void NetPursuit_LeaveRace() {
@@ -305,7 +382,72 @@ float PurSpFieldIndex(int opponents, char* list, int listLen) {
     return best;
 }
 
+// what a single player race setup (004EEDA0) gives every car that is not the player's, and a cleaned block lacks: the record's
+// stock parts, the dials, the tyres' pressure, the automatic gearbox
+static void StockParts(uint8_t* ci, const uint8_t* rec) {
+    const int parts = *(const int16_t*)(rec + 0x3BC);
+    for (int k = 0; k < 20; ++k) *(int32_t*)(ci + 0x28 + 4 * k) = k < parts ? *(const uint16_t*)(rec + 0x3BE + 2 * k) : 0;
+    memcpy(ci + 0x524, rec + 0x2F0, 16);
+    *(int32_t*)(ci + 0x13C) = *(int32_t*)(ci + 0x140) = 0x1E0000;
+    *(int32_t*)(ci + 0x00C) = 1;
+}
+
 // ---- web entry points (runtime/pu_pur.c) ----
+extern "C" void pur_net_chase_flags(void);
+
+// HPNET1: a bot's setup block from the car's record, as the race setup of a single player opponent is made (004EEDA0 on
+// the car object 004F4FA0 picked): the stock parts, one of the factory colours with the trim that belongs to it, an
+// interior, now and then racing stripes; the same on every PC (from the car, the colour the server picked and the slot's
+// block, no random numbers). 0 = no such car in nfs5.car.
+extern "C" int pur_net_bot_block(uint32_t ciAddr, int carId, uint32_t colour, const char* name) {
+    LoadCopCars();
+    const uint8_t* rec = CarRecById(carId);
+    if (!rec) return 0;
+    uint8_t* ci = (uint8_t*)(uintptr_t)ciAddr;
+    auto s16 = [&](int o) { return (int)*(const int16_t*)(rec + o); };
+    auto big = [&](int o) { return (uint32_t)rec[o] << 24 | (uint32_t)rec[o + 1] << 16 | (uint32_t)rec[o + 2] << 8 | rec[o + 3]; };
+    int n = s16(0x3E6), row = -1;
+    if (n > 19) n = 19;
+    for (int k = 0; k < n && row < 0; ++k) if (big(0x3EC + 16 * k) == colour) row = k;
+    if (row < 0 && n > 0) row = 0;
+    const uint32_t body = row < 0 ? colour : big(0x3EC + 16 * row), stripe = row < 0 ? 0xFFFFFFFFu : big(0x3F0 + 16 * row),
+                   trim = row < 0 ? 0xFFFFFFFFu : big(0x3F4 + 16 * row);
+    // the dice of 004F4FA0, thrown alike on every PC: by the car, its colour and the bot's name
+    uint32_t dice = 2166136261u ^ (uint32_t)carId ^ body;
+    for (const char* p = name; p && *p; ++p) dice = (dice ^ (uint8_t)*p) * 16777619u;
+    auto roll = [&](int n) { dice ^= dice << 13; dice ^= dice >> 17; dice ^= dice << 5; return (int)(dice % (uint32_t)n); };
+    if (!dice) dice = 1;
+    int seats = s16(0x528);
+    if (seats > 19) seats = 19;
+    const uint32_t inside = seats > 0 ? big(0x530 + 16 * roll(seats)) : 0xFFFFFFFFu;
+    const int packages = *(const int*)(uintptr_t)0x006115F8;                  // the racing stripe packages
+    const int package = roll(100) > 50 && packages > 0 && packages < 256 ? roll(packages) : 0;
+    const int number = roll(100) > 80 ? roll(100) - 1 : -1;
+    // the grid place and READY stay, and the driver an opponent's block has.  Where the bot's index is the slot of this PC's
+    // own player the block is that player's: the bot was a player here (class 1 or 41h), with a player's controls, and as such
+    // it could be the one who is to drive the rest when the host leaves (pu_netrace.c find_driver)
+    const bool opponent = *(int32_t*)(ci + kCiClass) == 2;
+    const int32_t grid = *(int32_t*)(ci + 0x174), ready = *(int32_t*)(ci + kCiReady);
+    uint8_t driver[0x28];                                                     // +14C personality, +150 driver, +154 .. skills
+    memcpy(driver, ci + 0x14C, sizeof driver);
+    CleanCopBlock(ci);
+    *(int32_t*)(ci + kCiClass) = 2; *(int32_t*)(ci + 0x174) = grid; *(int32_t*)(ci + kCiReady) = ready;
+    if (opponent) memcpy(ci + 0x14C, driver, sizeof driver);
+    *(uint32_t*)(ci + 0x10) = body;
+    const uint32_t paint[4] = { body, stripe, trim, inside };
+    memcpy(ci + 0x218, paint, sizeof paint);
+    StockParts(ci, rec);
+    snprintf((char*)ci + kCiFile, 32, "%s", (const char*)rec + 0x07F);
+    snprintf((char*)ci + kCiSpec, 32, "%s", (const char*)rec + 0x0B1);
+    snprintf((char*)ci + kCiAiSpec, 32, "%s", (const char*)rec + 0x115);
+    snprintf((char*)ci + kCiSound, 16, "%s", (const char*)rec + 0x179);
+    *(int32_t*)(ci + 0x328) = s16(0x1C0);
+    *(int32_t*)(ci + 0x510) = number;
+    *(int32_t*)(ci + 0x514) = package;
+    snprintf((char*)ci + kCiName, 32, "%s", (const char*)rec + 0x002);
+    *(int32_t*)(ci + kCiCarId) = carId;
+    return 1;
+}
 
 // 004B5051 (0048D6A0 at the network race build, runtime/pu_net.c after its bot-car fixes): NUMCARS still counts 8 player
 // slots plus the AI opponents; right after, 004B4DA0 sets NUMCARS = NUMCARS - 8 + participants (comms+E5) and
@@ -341,6 +483,7 @@ extern "C" void pur_net_after_build(void) {
         if (!c) { Log("NET2: no police car record %d", ids[k % 5]); return; }
         uint8_t* ci = (uint8_t*)(uintptr_t)(kCarInfo + (uint32_t)(racers + k) * kStride);
         CleanCopBlock(ci);
+        if (const uint8_t* rec = CarRecById(c->id)) StockParts(ci, rec);        // HPNET1: they had none, single player's have
         *(int*)(ci + 0x174) = racers + k;                // its car index
         snprintf((char*)ci + 0x17C, 32, "cop");          // driver name
         *(int*)(ci + kCiClass) = kClassCop;
@@ -360,9 +503,9 @@ extern "C" void pur_net_after_build(void) {
         (const char*)(uintptr_t)kTrackName, racers, cops, ids[0], ids[1], ids[2], ids[3], ids[4], OwnSlot());
 }
 
-// after the creator's own car state went out (0055D4D0, len 0x28): one packet per AI cop
+// after the driver's own car state went out (0055D4D0, len 0x28): one packet per AI cop
 extern "C" void pur_net_host_send(uint32_t link) {
-    if (!NetPursuit_Active() || OwnSlot() != 0) return;
+    if (!NetPursuit_Active() || !pu_net_driving()) return;
     const int n = *(const int*)(uintptr_t)kNumCars;
     for (int i = 0; i < n && i < CARS_MAX; ++i) {
         const int car = *(const int*)(uintptr_t)(kCarTable + 4 * i);
@@ -378,6 +521,8 @@ extern "C" void pur_net_host_send(uint32_t link) {
         p[2] = (uint8_t)(((*(const uint32_t*)(uintptr_t)(car + 0xECC) & 2) ? 1 : 0) |
                          (*(const uint8_t*)(uintptr_t)(car + 0x7F) ? 2 : 0));
         GCall(kBuildState, pkt + 4, car);
+        pu_net_stamp(pkt + 4);
+        pu_netrace_mark(pkt, (uint32_t)car, 1);
         *(int16_t*)(p + 0x28) = *(const int16_t*)(uintptr_t)(car + 8);
         p[0x2A] = (uint8_t)(int8_t)(*(const int*)(uintptr_t)(car + 0xEB0) >= 0 ? 1 : -1);
         GCall(kSendLink, link, pkt, 0x2C);
@@ -405,19 +550,78 @@ extern "C" void pur_net_packet(uint32_t msgAddr) {
     if (!car || !(*(const uint32_t*)(uintptr_t)(car + 0x52C) & 0x20)) return;
     // the host's cop is on the road (+7F): a client cop still parked in the purgatory is let out at the host's slice by
     // the stock cop placement 00407890 (its tasks are reset there, so it is made remote again after)
-    const bool active = (msg[2] & 2) != 0;
-    if (active && !*(const uint8_t*)(uintptr_t)(car + 0x7F)) {
-        const int slice = *(const int16_t*)(msg + 0x28);
-        const int dir = (int8_t)msg[0x2A] >= 0 ? 1 : -1;
-        GCall(kPlaceCop, car, slice, dir, dir, 1);
-        g_remote[idx] = false;
-        if (g_log) Log("NET2: cop car %d let out at slice %d (host)", idx, slice);
-    }
-    if (!g_remote[idx]) MakeRemote(car, idx, "cop");
-    GCall(kApplyState, car, msgAddr + 4);
-    uint32_t& ecc = *(uint32_t*)(uintptr_t)(car + 0xECC);
-    ecc = (msg[2] & 1) ? (ecc | 2u) : (ecc & ~2u);
+    g_chase[idx] = (msg[2] & 1) ? 1 : 2;
     if (g_log && (++g_clientPackets & 1023) == 1) Log("NET2: %u cop packets from the host applied", g_clientPackets);
+    if (!g_remote[idx] || ((msg[2] & 2) && !*(const uint8_t*)(uintptr_t)(car + 0x7F))) {
+        memcpy(g_late[idx].p, msg, sizeof g_late[idx].p);
+        g_late[idx].want = 1;
+        return;
+    }
+    GCall(kApplyState, car, msgAddr + 4);
+}
+
+// after a simulation step, on the main thread (runtime/pu_netrace.c)
+extern "C" void pur_net_pending(void) {
+    if (!NetPursuit_Client()) return;
+    NewRaceCheck();
+    static uint32_t body = 0;
+    for (int i = 0; i < CARS_MAX; ++i) {
+        const int want = g_late[i].want, car = *(const int*)(uintptr_t)(kCarTable + 4 * i);
+        if (!want || !car || i >= *(const int*)(uintptr_t)kNumCars) continue;
+        g_late[i].want = 0;
+        if (want == 2) { if (!g_remote[i]) MakeRemote(car, i, "bot"); continue; }
+        uint8_t msg[0x2C];
+        memcpy(msg, g_late[i].p, sizeof msg);
+        const bool out = (msg[2] & 2) && !*(const uint8_t*)(uintptr_t)(car + 0x7F);
+        if (out) {
+            const int track = *(const int*)(uintptr_t)kSlices, slices = track ? *(const int*)(uintptr_t)track : 0;
+            const int slice = *(const int16_t*)(msg + 0x28);
+            const int dir = (int8_t)msg[0x2A] >= 0 ? 1 : -1;
+            if (slice < 0 || slice >= slices) continue;                        // no such place on this track
+            GCall(kPlaceCop, car, slice, dir, dir, 1);
+            g_remote[i] = false;
+            if (g_log) Log("NET2: cop car %d let out at slice %d (host)", i, slice);
+        }
+        if (!g_remote[i]) MakeRemote(car, i, "cop");
+        if (!body) body = gheap_alloc(1, 0x28, 1);
+        memcpy((void*)(uintptr_t)body, msg + 4, 0x24);
+        GCall(kApplyState, car, body);
+        // the placement knows only the slice: the two cars of a roadblock would stand on one spot until the physics tick pulls
+        // them to their places, and the collision of that tick comes first (pu_ext.c pair_nowhere)
+        if (out && *(const int*)(uintptr_t)(car + 0xDAC)) GCall(kPull, car);
+    }
+}
+
+// HPNET1: the light bar and the siren of the driver's cops (+ECC bit 2). This PC's own cop state machine (00403E40, not at
+// the wheel here) clears the bit every AI tick, so the bars went on and off 8 times a second: set again after it
+// (pur_pursuit_rules.cpp H_Scheduler) as the last packet said
+extern "C" void pur_net_chase_flags(void) {
+    if (!NetPursuit_Client()) return;
+    for (int i = 0; i < CARS_MAX; ++i) {
+        const int car = g_chase[i] ? *(const int*)(uintptr_t)(kCarTable + 4 * i) : 0;
+        if (!car) continue;
+        uint32_t& ecc = *(uint32_t*)(uintptr_t)(car + 0xECC);
+        ecc = g_chase[i] == 1 ? (ecc | 2u) : (ecc & ~2u);
+    }
+}
+
+// HPNET1 (runtime/pu_netrace.c take_over): the player whose game drove them has left the race. Police cars on the road go
+// on as patrols and chase again from there, the ones still waiting off the road wait here too; the bots race on.
+extern "C" int pur_net_take_over(void) {
+    if (!NetPursuit_Active()) return 0;
+    int n = 0;
+    for (int i = 0; i < CARS_MAX; ++i) {
+        const int car = *(const int*)(uintptr_t)(kCarTable + 4 * i);
+        if (!car || i >= *(const int*)(uintptr_t)kNumCars) continue;
+        const uint32_t f = *(const uint32_t*)(uintptr_t)(car + 0x52C);
+        const bool cop = (f & 0x20) != 0;
+        if ((f & 4) || (!cop && !(f & 8))) continue;                       // a player's car, or neither a cop nor a racer
+        const bool road = *(const uint8_t*)(uintptr_t)(car + 0x7F) != 0;
+        if (g_remote[i]) { MakeLocal(car, i, cop ? "cop" : "bot"); ++n; }
+        if (cop) CopAi_TakeOver(car, road);
+    }
+    memset(g_chase, 0, sizeof g_chase);
+    return n;
 }
 
 // 00490140 from 0049B9C8: the physics tick moves a remote car (+DAC) to its packet target only when 00490140(car index)
@@ -436,7 +640,7 @@ extern "C" void pur_net_fed_car(uint32_t car) {
     NewRaceCheck();
     for (int i = 0; i < CARS_MAX; ++i)
         if (*(const uint32_t*)(uintptr_t)(kCarTable + 4 * i) == car) {
-            if (!g_remote[i]) MakeRemote((int)car, i, "bot");
+            if (!g_remote[i]) g_late[i].want = 2;                  // pur_net_pending
             return;
         }
 }

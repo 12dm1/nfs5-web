@@ -27,6 +27,17 @@
   #play:hover, #play:focus-visible { background: var(--yellow); color: #111; outline: none; transform: translateY(-1px); }
   #play:active { transform: translateY(1px); }
   #play[aria-disabled="true"] { background: #3a3a3c; color: #8a8784; pointer-events: none; }
+  /* MODS1, BUG1: PLAY stays in the middle, the mods and the report button beside it (below it on a narrow screen) */
+  #start { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; width: 100%; max-width: 860px; }
+  #play { grid-column: 2; }
+  #side { grid-column: 3; justify-self: start; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  #side button { appearance: none; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #3a3a3c; border-radius: 6px; background: #141416;
+          color: var(--fg); font: 700 15px system-ui, sans-serif; padding: 10px 14px; cursor: pointer; transition: border-color .12s, color .12s; }
+  #side button:hover, #side button:focus-visible { border-color: var(--yellow); color: var(--yellow); outline: none; }
+  #side svg { flex: none; }
+  #mods small { color: var(--yellow); font-weight: 600; font-size: 13px; }
+  #mods small:empty { display: none; }
+  @media (max-width: 620px) { #start { grid-template-columns: 1fr; justify-items: center; } #play, #side { grid-column: 1; justify-self: center; } #side { flex-direction: row; flex-wrap: wrap; justify-content: center; } }
   #note { color: var(--dim); font-size: 13px; max-width: 34em; min-height: 1.4em; }
   #note.warn { color: var(--yellow); }
   #src { color: var(--dim); font-size: 13px; text-decoration: none; border-bottom: 1px solid #3a3a3c; }
@@ -86,7 +97,13 @@
   dialog label { display: block; margin: 10px 0 2px; font-size: 13px; color: var(--dim); }
   dialog input[type=text], dialog input[type=password] { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 9px 10px; border-radius: 5px; border: 1px solid #3a3a3c;
     background: #0b0b0c; color: var(--fg); font: 16px system-ui, sans-serif; }
-  dialog input:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
+  dialog textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 9px 10px; border-radius: 5px; border: 1px solid #3a3a3c;
+    background: #0b0b0c; color: var(--fg); font: 16px/1.4 system-ui, sans-serif; min-height: 8em; resize: vertical; }
+  dialog details { margin-top: 14px; color: var(--dim); font-size: 13px; }
+  dialog summary { cursor: pointer; }
+  dialog details dl { margin: 6px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; }
+  dialog details dt { font-weight: 600; } dialog details dd { margin: 0; overflow-wrap: anywhere; }
+  dialog input:focus-visible, dialog textarea:focus-visible { outline: 2px solid var(--yellow); outline-offset: 1px; }
   dialog button.btn { appearance: none; border: 1px solid #3a3a3c; border-radius: 5px; background: #1e1e21; color: var(--fg); font: 600 14px system-ui, sans-serif; padding: 8px 14px; cursor: pointer; }
   dialog button.btn:hover, dialog button.btn:focus-visible { border-color: var(--yellow); outline: none; }
   dialog button.primary { background: var(--red); border-color: var(--red); color: #fff; font-weight: 800; width: 100%; padding: 11px 14px; margin-top: 14px; font-size: 16px; }
@@ -117,6 +134,16 @@
   #choose label { margin: 8px 0 0; display: flex; gap: 6px; align-items: center; justify-content: center; color: var(--dim); }
   #f-back { display: block; margin: 0 0 12px; color: var(--dim); font-size: 14px; }
   #f-back[hidden] { display: none; }
+  /* MODS1: a switch per mod */
+  dialog label.sw { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin: 0; padding: 14px 0; border-top: 1px solid #222225; color: var(--fg); font-size: 15px; cursor: pointer; }
+  dialog label.sw b { display: block; font-weight: 700; }
+  dialog label.sw small { display: block; margin-top: 2px; }
+  dialog label.sw input { appearance: none; flex: none; position: relative; width: 46px; height: 26px; margin: 0; border-radius: 13px; background: #3a3a3c; cursor: pointer; transition: background .12s; }
+  dialog label.sw input::before { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #e8e6e3; transition: transform .12s; }
+  dialog label.sw input:checked { background: var(--red); }
+  dialog label.sw input:checked::before { transform: translateX(20px); }
+  dialog label.sw:has(input:disabled) { cursor: default; color: var(--dim); }
+  dialog label.sw input:disabled { opacity: .4; cursor: default; }
   dialog .inline { display: flex; gap: 8px; align-items: flex-end; }
   dialog .inline input { flex: 1; }
 </style>
@@ -125,7 +152,13 @@
 <main>
   <h1>NFS5 <span>Reforged</span></h1>
   <p id="sub">Need for Speed: Porsche Unleashed in your browser</p>
-  <a id="play" href="/game">PLAY</a>
+  <div id="start">
+    <a id="play" href="/game">PLAY</a>
+    <div id="side">
+      <button id="mods" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.7l-2-3.4a.5.5 0 0 0-.6-.2l-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.7a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.4a.5.5 0 0 0 .1.7L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.7l2 3.4c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.7c0 .2.2.4.5.4h4c.3 0 .5-.2.5-.4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.4a.5.5 0 0 0-.1-.7zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Mods<small id="mods-n"></small></button>
+      <button id="bug" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM12 9v10M4 13h4M16 13h4M5 7l3 2.5M19 7l-3 2.5M5 20l3-3M19 20l-3-3M9 4l1.5 2M15 4l-1.5 2"/></svg>Report a bug</button>
+    </div>
+  </div>
   <div id="acct" aria-live="polite"></div>
   <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
@@ -183,6 +216,33 @@
   <a id="src" href="https://github.com/12dm1/nfs5-web" rel="noopener">Source code on GitHub</a>
 </main>
 
+<dialog id="dlg-mods" aria-labelledby="mods-h">
+  <button type="button" class="x" data-close aria-label="Close">&times;</button>
+  <h2 id="mods-h">Mods</h2>
+  <p class="dim">What NFS5 Reforged adds to the picture of the original game. The game takes these settings when it starts; they are kept on this device.</p>
+  <form id="mods-form">
+    <div id="mods-list"></div>
+    <p id="mods-err" class="err" role="alert"></p>
+    <button type="submit" class="btn primary">Save</button>
+  </form>
+</dialog>
+<dialog id="dlg-bug" aria-labelledby="bug-h">
+  <button type="button" class="x" data-close aria-label="Close">&times;</button>
+  <h2 id="bug-h">Report a bug</h2>
+  <form id="bug-form" novalidate>
+    <label for="bug-text">What went wrong? What did you do just before?</label>
+    <textarea id="bug-text" maxlength="4000" required></textarea>
+    <label for="bug-contact">How can we answer you? (optional)</label>
+    <input type="text" id="bug-contact" maxlength="120" autocomplete="off" placeholder="e-mail, Discord, Telegram...">
+    <details><summary>Sent along with it</summary><dl id="bug-facts"></dl></details>
+    <p id="bug-err" class="err" role="alert"></p>
+    <button type="submit" class="btn primary" id="bug-go">Send</button>
+  </form>
+  <div id="bug-done" hidden>
+    <p>Thank you! Your report is sent, its number is <b id="bug-id"></b>.</p>
+    <button type="button" class="btn primary" id="bug-ok">Close</button>
+  </div>
+</dialog>
 <dialog id="dlg-sign" aria-label="Play">
   <button type="button" class="x" data-close aria-label="Close">&times;</button>
   <div id="choose">

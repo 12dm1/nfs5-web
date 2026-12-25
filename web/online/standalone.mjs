@@ -34,9 +34,13 @@ async function identify(req) {
   return r.ok ? (await r.json()).user ?? null : null;
 }
 const online = createOnline({ dataDir: arg('data', ''), carsJson: arg('cars', ''), udpPort: +arg('udp', 0),
+  stateFile: path.join(arg('logs', path.join(HERE, '../../out/online')), 'state.bin'),
   logDir: arg('logs', path.join(HERE, '../../out/online')), verbose: process.argv.includes('--net-verbose'),
   identify: ACCOUNTS ? identify : null, taken: ACCOUNTS ? taken : null,
   origins: process.argv.flatMap((a, i) => a === '--origin' ? [process.argv[i + 1]] : []) });
+
+// CONN: a restart (systemctl restart sends SIGTERM) keeps the lobby and the races: the next process reads them
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { try { online.save(); } catch (e) { console.log(`[online] state not kept: ${e.stack}`); } process.exit(0); });
 
 // NOW1: the last online race's time survives a restart (the PLAY page's "last online race")
 const LAST_RACE = path.join(arg('logs', path.join(HERE, '../../out/online')), 'last_race.txt');

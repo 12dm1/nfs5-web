@@ -2,7 +2,7 @@
 // one account. Device A creates the account on the PLAY page and plays; device B signs in and gets A's saves; then
 // both change their saves and the newer one wins, the other kept as a backup. Also checks that the game runs under the
 // site's Content-Security-Policy (no CSP errors, frames drawn, the online link up).
-//   node web/tools/cloud_browser_test.mjs [--port 8195] [--chrome <chrome.exe>] [--keep]
+//   node web/tools/cloud_browser_test.mjs [--port 8195] [--chrome <chrome.exe>] [--keep] [--wasm out/web]
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 let passed = 0, failed = 0;
 const check = (name, ok, detail = '') => { if (ok) passed++; else failed++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && detail ? `   (${detail})` : ''}`); };
 
-const srv = spawn(process.execPath, [path.join(WEB, 'server.mjs'), '--port', String(PORT), '--cars', '', '--cloud', path.join(TMP, 'cloud'), '--logs', path.join(TMP, 'logs')],
+const srv = spawn(process.execPath, [path.join(WEB, 'server.mjs'), '--port', String(PORT), '--cars', '', '--cloud', path.join(TMP, 'cloud'), '--logs', path.join(TMP, 'logs'), ...(arg('wasm', '') ? ['--wasm', arg('wasm', '')] : [])],
   { cwd: path.dirname(WEB), stdio: ['ignore', 'pipe', 'pipe'] });
 let out = '';
 srv.stdout.on('data', d => { out += d; });

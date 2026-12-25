@@ -42,6 +42,11 @@ typedef struct {
     volatile int32_t presents_pub, presents_done;
     Seg seg[SEGS];
     volatile int32_t win_w, win_h;          /* the page: the mode a race started now would use */
+    /* FPS1: the race for the page's automatic measures and its line in the log (web/src/gpu/perf.ts). Counters since the start,
+     * wrapping: race frames, the game thread's own work in them (us); what the race is (perf_flags); its track's folder name */
+    volatile uint32_t perf_frames, perf_work_us, perf_flags;
+    char perf_track[16];
+    volatile int32_t display_us;            /* the page: the display's frame, us (0: not known yet) */
 } Ring;
 static Ring g_ring;
 static Seg *g_cur;
@@ -54,17 +59,20 @@ typedef struct { float x, y, z, rhw; uint32_t color, specular; float u, v; } TV;
 
 /* PERFSTAT=1: every 5 s the game thread's frame: its own work, the waits for a free segment and for the page's present */
 static double g_pf_wait_seg, g_pf_wait_present, g_pf_last, g_pf_t0, g_pf_frame_max, g_pf_work_max; static int g_pf_n, g_pf_slow, g_pf_on = -1;
+static double g_seg_wait_ms, g_seg_waited_ms;   /* FPS1: this frame's waits for a free segment; the last frame's */
 static double pf_now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static void seg_acquire(void){
     static int next;
     Seg *s = &g_ring.seg[next];
     if (__atomic_load_n(&s->ready, __ATOMIC_ACQUIRE)){
-        const double w0 = g_pf_on > 0 ? pf_now() : 0;
+        const double w0 = pf_now();
         thrash_wait_begin();
         while (__atomic_load_n(&s->ready, __ATOMIC_ACQUIRE))
             __builtin_wasm_memory_atomic_wait32((int32_t *)&s->ready, 1, 100000000LL);
         thrash_wait_end();
-        if (g_pf_on > 0) g_pf_wait_seg += pf_now() - w0;
+        const double ws = pf_now() - w0;
+        g_seg_wait_ms += ws;
+        if (g_pf_on > 0) g_pf_wait_seg += ws;
     }
     next = (next + 1) % SEGS;
     g_cur = s;
@@ -611,6 +619,9 @@ static int tan_substitute(int bound);
 static float tan_voffset(int bound);
 static void glass_log(int bound, const DV *o, int nv, int refl);
 static int g_paint_on = -1, g_mask_slot;
+/* MODS1 (the page's "Live reflections" off, CUBE=0): no cube to mirror, so the cars keep the game's own reflection layer over the
+ * whole body, and their glass its own look */
+static int cube_off(void){ static int v = -1; if (v < 0){ const char *e = getenv("CUBE"); v = e && *e == '0'; } return v; }
 static void game_state(DrawState *d, int topo){
     if (g_paint_on < 0){ const char *e = getenv("PAINT"); g_paint_on = !(e && *e == '0'); }
     d->blend = g_blend; d->zcmp = g_zcmp; d->zwrite = g_zwrite; d->cull = g_cull; d->topo = topo; d->colorwrite = 1;
@@ -702,7 +713,7 @@ static void flush_verts(DV *v, int n, int topo){
     if (d.paint == 3){
         int car = 0;     /* any vertex: a clipped corner can lack its normal */
         for (int i = 0; i < n && !car; i++) car = (v[i].specular & 0xFFu) != 0;
-        if (!car){ d.paint = 0; d.paint_tex = 0; }
+        if (!car || cube_off()){ d.paint = 0; d.paint_tex = 0; }
     }
     { static int lg = -1; if (lg < 0){ const char *e = getenv("GOVLOG"); lg = e && *e && *e != '0'; }
       if (lg && g_frames % 60 == 30 && (g_gov_n || d.paint == 3)){
@@ -990,8 +1001,10 @@ static void draw_any(const char *n, const uint32_t *a){
             for (int i = 0; i < nv; i++){ g_pv_uv[i * 2] = o[i].u; g_pv_uv[i * 2 + 1] = o[i].v; g_pv_xy[i * 2] = o[i].x; g_pv_xy[i * 2 + 1] = o[i].y; }
         }
         else if (again){
-            for (int i = 0; i < nv; i++){ o[i].rect[0] = g_pv_uv[i * 2]; o[i].rect[1] = g_pv_uv[i * 2 + 1]; o[i].rect[2] = 0.0f; o[i].rect[3] = 7.0f; }
-            g_mask_slot = g_pv_slot;
+            if (!cube_off()){
+                for (int i = 0; i < nv; i++){ o[i].rect[0] = g_pv_uv[i * 2]; o[i].rect[1] = g_pv_uv[i * 2 + 1]; o[i].rect[2] = 0.0f; o[i].rect[3] = 7.0f; }
+                g_mask_slot = g_pv_slot;
+            }
             glass_log(bound, o, nv, 1);
             if (g_race) cs_apply(o, nv, g_pv_slot);
             flush_verts(o, nv, 0);
@@ -1790,19 +1803,19 @@ static int g_cube_n = 2, g_cube_fixed = -1, g_cube_seen, g_cube_skip = 1, g_cube
  * 10 s in such a race (the charger back in: the cube is held at one face a frame then, so: 2.5 faces + 1 ms spare at the display's rate) gives x2 back. pu_ext.c takes it at a race's first frame only: nothing pops in a race. Not kept across
  * page loads. ?env=DRAW_X=<x> fixes the distance, DRAW_AUTO=0 keeps x2. */
 static int g_draw_short;
-int r_draw_short(void){ return g_draw_short; }
-static void draw_adapt(double t, double a, double w, double period, int seen, double settle, int cube_least, double face){
+int r_draw_short(void){ static int force = -1; if (force < 0){ const char *e = getenv("DRAW_SHORT"); force = e && *e == '1'; } return force || g_draw_short; }
+static void draw_adapt(double t, double a, double w, int limit, double period, int seen, double settle, int cube_least, double face){
     static double slow; static int fast;
     if (!seen){ slow = 0; fast = 0; return; }
     if (t < settle){ fast = 0; return; }
     if (!g_draw_short){
-        slow = w < 0.2 && a > 1000.0 / 58.0 && a > period * 1.03 && cube_least ? slow + 1.0 : slow > 0.25 ? slow - 0.25 : 0.0;
+        slow = limit && a > 1000.0 / 58.0 && a > period * 1.03 && cube_least ? slow + 1.0 : slow > 0.25 ? slow - 0.25 : 0.0;
         if (slow >= 6.0){ g_draw_short = 1; slow = 0;
-                        fprintf(stderr, "[draw] the game thread is the limit at %.1f fps: the game's own draw distance from the next race\n", 1000.0 / a); }
+                        fprintf(stderr, "[draw] the game thread is the limit at %.1f fps: the game's own draw distance from the next race (a converted track: 3/4 of it, a GT4 one: it, both now)\n", 1000.0 / a); }
     } else {
         fast = g_cube_skip == 1 && w > face * 2.5 + 1.0 && a < period * 1.02 ? fast + 1 : 0;
         if (fast >= 20){ g_draw_short = 0; fast = 0;
-                         fprintf(stderr, "[draw] room to spare at %.1f fps: x2 draw distance again from the next race\n", 1000.0 / a); }
+                         fprintf(stderr, "[draw] room to spare at %.1f fps: the long draw distance again from the next race\n", 1000.0 / a); }
     }
 }
 static double g_cube_face_ms, g_cube_wait_ms;
@@ -1821,7 +1834,7 @@ static void cube_adapt(void){
         e = getenv("CUBE_EVERY"); if (e && atoi(e) > 1) g_cube_fixed = 1;      /* the phones' light profile */
         if (g_cube_fixed) g_cube_n = g_cube_fixed;
     }
-    static double last, win0, sum, wsum, period, settle, block, before, logt;
+    static double last, win0, sum, wsum, ssum, period, settle, block, before, logt;
     static int cnt, race_frames, good, bad, raised, drops, lg = -1;
     if (lg < 0){ const char *e = getenv("CUBELOG"); lg = e && *e && *e != '0'; }
     const double t = pf_now(), dt = t - last, wait = g_cube_wait_ms;
@@ -1829,22 +1842,32 @@ static void cube_adapt(void){
     const int seen = g_cube_seen; g_cube_seen = 0;
     if (seen && race_frames == 0){ settle = t + 3000.0; drops = 0; }      /* a race view begins: shaders, uploads */
     race_frames = seen ? race_frames + 1 : 0;
-    if (dt <= 0.0 || dt > 50.0) return;                      /* a load or a hitch */
-    sum += dt; wsum += wait; cnt++;
+    /* a load or a hitch; FPS1: frame after frame over 50 ms is a race under 20 fps, the one that needs the measures most */
+    static int slow_run;
+    slow_run = dt > 50.0 && dt < 250.0 ? slow_run + 1 : 0;
+    if (dt <= 0.0 || (dt > 50.0 && slow_run < 4)) return;
+    sum += dt; wsum += wait; ssum += g_seg_waited_ms; cnt++;
     if (t - win0 < 500.0) return;
-    const double a = sum / cnt, w = wsum / cnt;
+    const double a = sum / cnt, w = wsum / cnt, sw = ssum / cnt;
     const int n = cnt;
-    win0 = t; sum = 0; wsum = 0; cnt = 0;
-    if (n < 10) return;
+    win0 = t; sum = 0; wsum = 0; ssum = 0; cnt = 0;
+    if (n < 4) return;                                        /* (was 10: none of a window at 20 fps) */
     period = period > 0.0 ? period * 1.001 : a;              /* the display's rate: the best of late */
     if (a < period) period = a;
+    /* FPS1: never over the display's own frame. In a race that never holds it, that best drifts to what the race does (12 % a minute),
+     * and nothing looks late any more */
+    { const double d = g_ring.display_us / 1000.0; if (d >= 4.0 && d <= 34.0 && period > d) period = d; }
+    /* FPS1: the game thread is the limit. No wait at all says so on a fast display; on a 60 Hz one a thread that needs 15-25 ms still
+     * waits after its shorter frames, 1-4 ms on average, and none of the measures here ever acted at 40 fps (three faces of 2.5 ms a
+     * frame, the whole draw distance): under 58 fps its work over two thirds of the frame says it too. A slow GPU leaves it waiting */
+    const int late = a > 1000.0 / 58.0 && a > period * 1.04, limit = w < 0.2 || (late && a - w - sw > a * 0.67);
     if (lg && seen && t - logt >= 2000.0){ logt = t; fprintf(stderr, "[cube] %d faces every %d frames: %.1f fps (display %.1f), wait %.2f ms a frame, a face %.2f ms\n", g_cube_n, g_cube_skip, 1000.0 / a, 1000.0 / period, w, g_cube_face_ms); }
     const double face = g_cube_face_ms > 0.0 ? g_cube_face_ms : 1.0;
-    draw_adapt(t, a, w, period, seen, settle, g_cube_fixed || (g_cube_n == 1 && g_cube_skip >= 3), face);
+    draw_adapt(t, a, w, limit, period, seen, settle, g_cube_fixed || (g_cube_n == 1 && g_cube_skip >= 3), face);
     if (g_cube_fixed || !seen || t < settle){ good = bad = raised = 0; return; }
     const int was = g_cube_n, was_skip = g_cube_skip, most = g_draw_short ? 1 : 6;
-    good = w > face * 1.5 + 0.3 ? good + 1 : 0;
-    bad = w < 0.2 && a > period * 1.05 ? bad + 1 : 0;
+    good = w > face * 1.5 + 0.3 && !limit ? good + 1 : 0;
+    bad = limit && a > period * 1.05 ? bad + 1 : 0;
     if (raised){
         raised = 0;
         if (a > before * 1.10){ g_cube_n--; block = t + 30000.0; good = 0; }
@@ -1859,10 +1882,27 @@ static void cube_adapt(void){
      * freeze the reflection, and a slow game thread is not given more to do */
     int lo = (int)(a * 0.09 + 0.95); lo = lo < 1 ? 1 : lo > 3 ? 3 : lo;
     if (lo > most) lo = most;
-    if (g_cube_skip == 1 && g_cube_n < lo && w > face * (lo - g_cube_n) + 0.3) g_cube_n = lo;
+    if (!limit && g_cube_skip == 1 && g_cube_n < lo && w > face * (lo - g_cube_n) + 0.3) g_cube_n = lo;
     if (g_cube_n > most) g_cube_n = most;
     if (lg && (g_cube_n != was || g_cube_skip != was_skip))
         fprintf(stderr, "[cube] -> %d faces every %d frames (%.1f fps, wait %.2f ms, a face %.2f ms)\n", g_cube_n, g_cube_skip, 1000.0 / a, w, face);
+}
+/* FPS1: the frame just finished, for the page (Ring perf_*). race: pu_cube.c asked for its faces, once in every frame of a race */
+int pu_netrace_on(void); int pu_net_driving(void);
+static void perf_publish(double now, int race){
+    static double last; static uint32_t us;
+    const double work = now - last - g_cube_wait_ms - g_seg_wait_ms;
+    last = now; g_seg_waited_ms = g_seg_wait_ms; g_seg_wait_ms = 0.0;
+    uint32_t f = 0;
+    if (race){
+        const int net = pu_netrace_on(), cars = (int)MR32(CARS_N_CARS);
+        f = 1u | (net ? 2u : 0u) | (net && pu_net_driving() ? 4u : 0u) | (g_draw_short ? 8u : 0u) | (g_dl_on ? 16u : 0u) |
+            (uint32_t)(g_cube_n & 15) << 8 | (uint32_t)(g_cube_skip & 15) << 12 | (uint32_t)(cars & 63) << 16;
+        if (cube_off()) f &= ~0xF00u;
+        if (work > 0.0 && work < 1000.0){ us += (uint32_t)(work * 1000.0); g_ring.perf_work_us = us; g_ring.perf_frames++; }
+        if (!(g_ring.perf_flags & 1u)) memcpy(g_ring.perf_track, g_mem + 0x00628940u, 15);
+    }
+    __atomic_store_n(&g_ring.perf_flags, f, __ATOMIC_RELEASE);
 }
 void r_pageflip(void){
     glass_flush();
@@ -1876,14 +1916,14 @@ void r_pageflip(void){
     int pub = __atomic_load_n(&g_ring.presents_pub, __ATOMIC_ACQUIRE);
     int done = __atomic_load_n(&g_ring.presents_done, __ATOMIC_ACQUIRE);
     if (g_pf_on < 0){ const char *e = getenv("PERFSTAT"); g_pf_on = e && *e && *e != '0'; }
-    const double w0 = g_pf_on > 0 ? pf_now() : 0, w1 = pf_now();
+    const double w1 = pf_now(), w0 = w1;
     if (pub - done > 1){
         thrash_wait_begin();
         while (pub - (done = __atomic_load_n(&g_ring.presents_done, __ATOMIC_ACQUIRE)) > 1)
             __builtin_wasm_memory_atomic_wait32((int32_t *)&g_ring.presents_done, done, 100000000LL);
         thrash_wait_end();
     }
-    g_cube_wait_ms = pf_now() - w1;
+    { const double t1 = pf_now(); g_cube_wait_ms = t1 - w1; perf_publish(t1, g_cube_seen); }
     cube_adapt();
     if (g_pf_on > 0){
         const double t = pf_now(), wp = t - w0;

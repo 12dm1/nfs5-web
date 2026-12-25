@@ -6,6 +6,7 @@
  * Without NETTEST every hook returns at once. */
 #include "cpu.h"
 #include "pu_cars.h"
+#include "pu_netrace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,13 +132,19 @@ static void set_string(CPU *c, const char *acc, const char *text){
     thiscall(c, a, vfn(a, 0x44), 0, NULL);
     uint32_t t = gstr(text); thiscall(c, a, vfn(a, 0x24), 1, &t);
 }
+static int has_text(const char *s, const char *want){      /* strstr, any case */
+    const size_t n = strlen(want);
+    for (; *s; s++){ size_t k = 0; while (k < n && tolower((unsigned char)s[k]) == tolower((unsigned char)want[k])) k++; if (k == n) return 1; }
+    return n == 0;
+}
 static int find_row(CPU *c, uint32_t acc, const char *want, const char *what){
     int n = (int)thiscall(c, acc, vfn(acc, 0x24), 0, NULL);
-    for (int i = 0; i < n && i < 64; i++){
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n && i < 64; i++){      /* pass 1: nothing matched, the rows there are */
         uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
         const char *s = sp ? (const char*)g_mem + sp : NULL;
         if (!s) continue;
-        if (!want || !*want || strstr(s, want)){ LOG("%s row %d/%d '%.40s'", what, i, n, s); return i; }
+        if (pass){ LOG("  no '%s': %s row %d/%d is '%.40s'", want, what, i, n, s); continue; }
+        if (!want || !*want || has_text(s, want)){ LOG("%s row %d/%d '%.40s'", what, i, n, s); return i; }
     }
     return -1;
 }
@@ -197,6 +204,9 @@ static int online_tick(CPU *c, uint32_t fe, uint32_t vt){
             if (r < 0) break;
             set_index(c, g, r); command(c, fe, "JOIN"); on_go(6, "joining");
         }
+        break;
+    case 6:   /* refused (the game races, HPNET1): the lobby is still up, try again */
+        if (g_role == 2 && vt == VT_GAMES && in > 12) on_go(5, "still in the lobby");
         break;
     }
     return g_on < 6;
@@ -285,8 +295,17 @@ static void career_apply(CPU *c, const char *m){
     const uint32_t name = cg0(c, 0x00501270u);                     /* save the profile (004DEDA0, "Saving for %s") */
     if (name && MR8(name)) cg1(c, 0x004DEDA0u, name);
 }
+int pu_lobby_control(const char *line);              /* HPNET1, runtime/pu_lobby.c */
+void pu_lobby_tick(CPU *c, double in_lobby);
+void pu_lobby_room(CPU *c, int page, uint32_t damage);
 static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
     char m[512];
+    { static uint32_t was; static double at;          /* the online lobby has been up for ... */
+      if (vt != was){ was = vt; at = now_s(); }
+      pu_lobby_tick(c, vt == VT_GAMES ? now_s() - at : -1.0);
+      const int page = vt == VT_CREATE && cint(0xDC) == 0 ? 1 : vt == VT_JOIN ? 2 : vt == VT_MAIN || vt == VT_GAMES || vt == VT_SERVERS ? -1 : 0;
+      static int last; const int same = page == last; last = page;
+      pu_lobby_room(c, page, page == 1 || (page && !same) ? accessor(c, "Game.Damage", 0x005D7138u) : 0); }
     while (online_ctl_recv(m, sizeof m)){
         fprintf(stderr, "[online] server: %s\n", m);
         if (!strncmp(m, "race ", 5)){
@@ -297,6 +316,7 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
         else if (!strcmp(m, "over")) g_dir[0] = 0;
         else if (!strncmp(m, "humans ", 7)) g_humans = atoi(m + 7);
         else if (!strncmp(m, "career ", 7)) career_apply(c, m);
+        else pu_lobby_control(m);
     }
     if (vt != VT_CREATE || cint(0xDC) != 0 || !g_dir[0]) return;          /* the creator, on its create screen */
     const uint32_t tick = MR32(SIMTICK);
@@ -322,6 +342,9 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
         uint32_t t = accessor(c, "Track1.Track", 0x005DB2A0u);
         int row = (t && tr) ? find_row(c, t, tr + 6, "tournament track") : -1;
         if (row >= 0) set_index(c, t, row); else fprintf(stderr, "[online] track '%s' not in the list\n", tr ? tr + 6 : "?");
+        const char *rv = strstr(g_dir, "reverse=");                    /* MODES-4: row 1 of the direction list = reverse (setup 0x23) */
+        uint32_t d = rv ? accessor(c, "Track1.Direction", RTTI_LOCAL) : 0;
+        if (d) set_index(c, d, atoi(rv + 8) ? 1 : 0);
         if (lp){
             char want[8]; snprintf(want, sizeof want, "%d", atoi(lp + 5));
             uint32_t l = accessor(c, "Track1.Laps", RTTI_LOCAL);
@@ -542,6 +565,7 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
                 uint32_t nm = gstr(it), acc = call_guest(c, FIND_ACC, 1, &nm);
                 if (!acc){ LOG("quickrace: no %s accessor", it); continue; }
                 int n = (int)thiscall(c, acc, vfn(acc, 0x24), 0, NULL), hit = -1;
+                if (eq[1] == '#') hit = atoi(eq + 2);          /* a row by its number (Camera.1=#3: rows without a text) */
                 for (int i = 0; i < n && i < 256 && hit < 0; i++){
                     uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
                     if (!sp) continue;
@@ -605,9 +629,11 @@ static void fe_tick(CPU *c){
             else if (!all_since){ all_since = t; LOG("all %d ready", m); }
             if (all_since && t - all_since > 5.0){ phase = 2; command(c, fe, "PLAYGAME"); LOG("back from PLAYGAME"); }
         }
-        /* ON2: the next race of a tournament once the create screen is back */
-        static uint32_t raced;
-        if (phase == 2 && vt == VT_CREATE && MR32(SIMTICK) > 64 && MR32(SIMTICK) != raced && g_dir[0]){
+        /* ON2: the next race of a tournament once the create screen is back; NETTEST_AGAIN=<n>: n more races of any mode */
+        static uint32_t raced; static int again = -1;
+        if (again < 0){ const char *e = getenv("NETTEST_AGAIN"); again = e ? atoi(e) : 0; }
+        if (phase == 2 && vt == VT_CREATE && MR32(SIMTICK) > 64 && MR32(SIMTICK) != raced && (g_dir[0] || again > 0)){
+            if (!g_dir[0]) again--;
             raced = MR32(SIMTICK); phase = 1; since = t + 5.0; all_since = 0; LOG("back on the create screen: next race (%s)", g_dir); }
     } else {
         if (phase == 0 && vt == VT_JOIN && slot >= 0 && cbyte(0xBC)){ phase = 1; since = t; LOG("join screen, slot %d", slot); net_car(c); }
@@ -658,11 +684,21 @@ static void lamps_test(uint32_t tick, int own){
     }
 }
 
-/* A network race never ends by itself (00417010 skips the "everyone finished" end for game type 3): every player
- * leaves through the race menu, and the creator's results (tournaments) hold only the cars that finished before it
- * left.  So in a network race (006573E8 == 3) the runtime leaves for the player once every car has finished, or 30 s
- * after its own finish (5 s at least), as the menu's "quit" entry does (004152E0 case 5; PC mod NetAutotest_RaceTick).
- * From the race's input hook 0x413800. */
+/* leave the race as the race menu's "quit" entry does (004152E0 case 5) */
+static void menu_quit(CPU *c){
+    call_guest(c, 0x004AB270u, 0, NULL);
+    call_guest(c, 0x004120F0u, 0, NULL);
+    MR32(0x00606A90u) = 0; MR32(0x00606A8Cu) = 1; MR32(0x00606A88u) = 0;
+    if ((int)MR32(0x005E99F4u) < 2){ uint32_t one = 1; MR32(0x00657424u) = 3; call_guest(c, 0x00416AC0u, 1, &one); }
+}
+
+/* A network race never ends by itself (00417010 skips the "everyone finished" end for game type 3): every player leaves
+ * through the race menu, and the creator's results (tournaments) hold only the cars that finished before it left.  So in a
+ * network race (006573E8 == 3) the runtime leaves for the player as the menu's "quit" entry does (004152E0 case 5; PC mod
+ * NetAutotest_RaceTick): 8 s after every racer has a result (time to read them); with only bots still on the road 30 s
+ * after the own finish; with a player still racing up to 2 minutes, 5 for the player whose game drives the bots and the
+ * police (HPNET1: it left after 30 s and everybody else's police and bots stood still; the next player takes them over
+ * now, but a change of driver is better not needed).  From the race's input hook 0x413800. */
 void nettest_race(CPU *c){
     static uint32_t finished_at, last_tick; static int left;
     if (g_role == 3){                                                                         /* quickrace: AI drives the player */
@@ -690,35 +726,36 @@ void nettest_race(CPU *c){
           qlast = tick;
           if (rs > 0 && !quit && tick > (uint32_t)rs * 64u){
               quit = 1; LOG("quickrace: leaving the race after %d s (tick %u)", rs, tick);
-              call_guest(c, 0x004AB270u, 0, NULL);
-              call_guest(c, 0x004120F0u, 0, NULL);
-              MR32(0x00606A90u) = 0; MR32(0x00606A8Cu) = 1; MR32(0x00606A88u) = 0;
-              if ((int)MR32(0x005E99F4u) < 2){ uint32_t one = 1; MR32(0x00657424u) = 3; call_guest(c, 0x00416AC0u, 1, &one); }
+              menu_quit(c);
           } }
         return;
     }
     if (MR32(0x006573E8u) != 3u || !comms()) return;
     const uint32_t tick = MR32(SIMTICK);
-    if (tick < last_tick){ finished_at = 0; left = 0; }
+    static uint32_t over_at;                                           /* since when every racer is done, 0 = not yet */
+    if (tick < last_tick) finished_at = over_at = 0, left = 0;
     last_tick = tick;
     const int pi = (int)MR32(0x0065741Cu);
     if (left || pi < 0 || pi > 15) return;
+    /* NETTEST_QUIT_H / NETTEST_QUIT_J=<s>: the creator / a joiner quits after s seconds of race, as a player does in the menu */
+    if (g_role > 0){
+        static int qs = -1;
+        if (qs < 0){ const char *e = getenv(g_role == 1 ? "NETTEST_QUIT_H" : "NETTEST_QUIT_J"); qs = e ? atoi(e) : 0; }
+        if (qs > 0 && tick > 0x1C0u + (uint32_t)qs * 64u){ left = 1; LOG("test: quits the race at tick %u", tick); menu_quit(c); return; }
+    }
     const uint32_t car = MR32(CARS_L_RACER + 4u * (uint32_t)pi);
     if (!car) return;
     lamps_test(tick, pi);
     const int b50 = (int)MR32(car + 0xB50u);
     if (!b50){ finished_at = 0; return; }
-    if (!finished_at){ finished_at = tick ? tick : 1; LOG("local car finished (state %d) at tick %u", b50, tick); return; }
-    if (tick - finished_at < 5 * 64) return;
-    int all = 1; const int n = (int)MR32(0x005E8AE8u);
-    for (int i = 0; i < n && i < 9; i++){ const uint32_t k = MR32(CARS_L_RACER + 4u * (uint32_t)i); if (k && !MR32(k + 0xB50u)) all = 0; }
-    if (!all && tick - finished_at < 30 * 64) return;
+    if (!finished_at){ finished_at = tick ? tick : 1; over_at = 0; LOG("local car finished (state %d) at tick %u", b50, tick); return; }
+    const int over = pu_netrace_over(), players = pu_netrace_humans_racing();
+    if (!over) over_at = 0;
+    if (over && !over_at) over_at = tick;
+    if (over ? tick - over_at < 8 * 64 : tick - finished_at < (!players ? 30u : pu_net_driving() ? 300u : 120u) * 64u) return;
     left = 1;
-    LOG("leaving the race (tick %u, %s)", tick, all ? "every car finished" : "30 s after the finish");
-    call_guest(c, 0x004AB270u, 0, NULL);
-    call_guest(c, 0x004120F0u, 0, NULL);
-    MR32(0x00606A90u) = 0; MR32(0x00606A8Cu) = 1; MR32(0x00606A88u) = 0;
-    if ((int)MR32(0x005E99F4u) < 2){ uint32_t one = 1; MR32(0x00657424u) = 3; call_guest(c, 0x00416AC0u, 1, &one); }
+    LOG("leaving the race (tick %u, %s)", tick, over ? "every racer is done" : players ? "a player still races" : "only bots still race");
+    menu_quit(c);
 }
 
 void nettest_hook(CPU *c, uint32_t ip){

@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import dgram from 'node:dgram';
 import fs from 'node:fs';
 import path from 'node:path';
+import v8 from 'node:v8';
 import { createNetGather } from './netgather.mjs';
 
 export const SERVER_VIP = 0x0A4D0001;          // 10.77.0.1 (winsock_web.c NET_SERVER_VIP)
@@ -28,11 +29,24 @@ const ENTRY_PORT = 9442;
 const CTL_PORT = 9443;              // ON2: text lines between the server and the game's runtime (winsock_web.c online_ctl_*)
 const K_UDP = 1, K_ICMP = 5, K_HELLO = 0x40;
 const MAX_FRAME = 8192;                // the game's datagrams are at most 1472 bytes + the 16-byte header
-const MAX_TABS = 500, MAX_TABS_PER_IP = 16;
+// Every open game page holds one connection, single player too; a school, a family or a mobile carrier is one address.
+const MAX_TABS = 2000, MAX_TABS_PER_IP = 64;
+const MAX_LOGINS = 4;                  // lobby clients of one tab (the game logs in 2..3 times, each from a new port)
+// what a tab may send: the driver of a race with 7 bots and 5 police cars ~230 frames a second
+const FRAMES_S = 600, FRAMES_SAVED = 6000;
+// what waits for a tab that does not read: car states are left out from the first number on (the next one is newer anyway),
+// at the second the tab is dropped (a memory of 256 MB for everybody)
+const LATE_STATES = 48 * 1024, LATE_MAX = 2 * 1024 * 1024;
+const LOG_MAX = 20e6, LOG_FILES = 60;  // bytes of one log file, files kept
 // A browser that vanished without closing (phone asleep, network switch) leaves an idle socket nobody notices: the
 // server pings every PING_S and drops a tab silent for IDLE_S (browsers answer pings by themselves). Without it the
 // dead tabs pile up until their IP hits MAX_TABS_PER_IP (429 for everyone behind that address).
 const PING_S = 30, IDLE_S = 95;
+// CONN: a page names itself with a random number (the WebSocket subprotocol "s<number>", web/src/net/lan.ts: a header, the address gets into
+// nginx's log). When its connection breaks without a goodbye, its
+// address and its place in the lobby, room or race stay until the lobby gives the player up (netgather.mjs patience); the page
+// that comes back with the same number, signed in to the same account as before, gets both back.
+const SID = /(?:^|,)\s*s([0-9a-f]{32})\s*(?:,|$)/, AWAY_PER_IP = 16;
 const NAME_MAX = 15;                   // the join's info field: "<persona>~<version>~<version>" in 24 bytes
 const ipText = v => `${v >>> 24}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`;
 const ipNum = t => t.split('.').reduce((a, b) => ((a << 8) | (+b & 255)) >>> 0, 0);
@@ -50,10 +64,19 @@ function peerAddress(req) {
   return a || null;
 }
 
-export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose = false, identify = null, taken = null, origins = [] } = {}) {
+export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose = false, identify = null, taken = null, origins = [], netSim = null, stateFile = '' } = {}) {
   fs.mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, `online-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
-  const logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  // a full disk costs the log, not the server; after LOG_MAX bytes a new file, the oldest go
+  let file = null, logged = 0, part = 0;
+  function openLog() {
+    try { for (const f of fs.readdirSync(logDir).filter(x => /^online-.*\.log$/.test(x)).sort().slice(0, 1 - LOG_FILES)) fs.unlinkSync(path.join(logDir, f)); } catch {}
+    const f = file = fs.createWriteStream(part ? logFile.replace(/\.log$/, `.${String(part).padStart(3, '0')}.log`) : logFile, { flags: 'a' });
+    f.on('error', e => { if (file === f) file = null; console.error('[online] no log file: ' + e.message); });
+    logged = 0; part++;
+  }
+  openLog();
+  const logStream = { write(t) { if (!file) return; if (logged > LOG_MAX) { file.end(); openLog(); } logged += t.length; file.write(t); } };
   const t0 = Date.now();
   const log = line => {
     const text = `[${((Date.now() - t0) / 1000).toFixed(3).padStart(9)}] ${line}`;
@@ -62,6 +85,7 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
   };
   const tabs = new Map();          // vip -> connection
   const perIp = new Map();         // address -> open connections
+  const sessions = new Map();      // sid -> the tab (with a connection, or away)
   let nextHost = 1;
   let udp = null;
 
@@ -103,6 +127,13 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
         return;
       }
     }
+    if (msg[0] === 0x6a && rinfo.tab && !ng.clients.has(key)) {
+      const mine = `${ipText(rinfo.tab.vip)}:`;
+      let n = 0;
+      for (const k of ng.clients.keys()) if (k.startsWith(mine)) n++;
+      if (n >= MAX_LOGINS) return;
+    }
+    if (rinfo.tab && !rinfo.tab.open) return;           // it closed while its name was looked up
     ng.datagram(key, rinfo, msg);
   }
 
@@ -112,17 +143,28 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     carFile: dataDir ? path.join(dataDir, 'FEData', 'Data', 'nfs5.car') : '',
     carsJson: carsJson || '',
     trnFile: dataDir ? path.join(dataDir, 'FEData', 'Data', 'nfs5.trn') : '',
-    ctlSend(rinfo, text) { if (rinfo && rinfo.tab && rinfo.tab.open) rinfo.tab.send(frame(K_UDP, SERVER_VIP, rinfo.tab.vip, CTL_PORT, CTL_PORT, Buffer.from(text, 'latin1'))); },
+    ctlSend(rinfo, text) {
+      const t = rinfo && rinfo.tab;
+      if (!t || !t.open) return;
+      const f = frame(K_UDP, SERVER_VIP, t.vip, CTL_PORT, CTL_PORT, Buffer.from(text, 'latin1'));
+      if (t.socket) t.send(f); else if (t.kept.length < 32) t.kept.push(f);      // nobody sends a control line twice
+    },
+    closeTab(rinfo, why) { if (rinfo && rinfo.tab && rinfo.tab.close) rinfo.tab.close(why); },
     transmit(rinfo, pkt) {
+      if (rinfo.tab && rinfo.tab.late() > LATE_STATES && pkt.length > 8 && pkt[3] === 0xff && pkt[4] === 0xfe) { rinfo.tab.left++; return; }
       if (rinfo.tab) { if (rinfo.tab.open) rinfo.tab.send(frame(K_UDP, rinfo.serverIp, rinfo.tab.vip, rinfo.serverPort, rinfo.port, pkt)); }
       else if (udp) udp.send(pkt, rinfo.port, rinfo.address);
     },
   });
-  const timer = setInterval(() => ng.tick(), 1000);
+  const timer = setInterval(() => {
+    ng.tick();
+    for (const tab of [...tabs.values()]) if (!tab.socket && !clientsOf(tab).length) tab.close('did not come back');
+  }, 1000);
+  const clientsOf = tab => [...ng.clients.values()].filter(c => c.rinfo && c.rinfo.tab === tab);
   const sweep = setInterval(() => {
     const now = Date.now();
     for (const tab of [...tabs.values()]) {
-      if (now - tab.heard > IDLE_S * 1000) tab.close('silent');
+      if (tab.socket && now - tab.heard > IDLE_S * 1000) tab.close('silent');
       else tab.ping();
     }
   }, PING_S * 1000);
@@ -130,6 +172,9 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
 
   function onFrame(tab, b) {
     if (b.length < 16) return;
+    const t = performance.now();
+    tab.n = Math.min(FRAMES_SAVED, tab.n + (t - tab.nt) * FRAMES_S / 1000) - 1; tab.nt = t;
+    if (tab.n < 0) { tab.close('flood'); return; }
     const kind = b[0], dst = b.readUInt32BE(8), sport = b.readUInt16BE(12), dport = b.readUInt16BE(14);
     const payload = b.subarray(16);
     if (kind === K_UDP) {
@@ -142,11 +187,10 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
         toLobby(`${ipText(tab.vip)}:${sport}`, { address: ipText(tab.vip), port: sport, tab, serverIp: dst, serverPort: dport }, payload);
         return;
       }
-      const to = tabs.get(dst);
-      if (to && to.open) to.send(frame(K_UDP, tab.vip, dst, sport, dport, payload));
+      // nothing goes from tab to tab: the races run through the server, LAN and IP play are not in the browser's menus
       return;
     }
-    if (kind === K_ICMP && payload.length >= 8 && payload[0] === 8) {     // echo request -> echo reply
+    if (kind === K_ICMP && payload.length <= 1100 && payload.length >= 8 && payload[0] === 8) {     // echo request -> echo reply
       const r = Buffer.from(payload);
       r[0] = 0; r[2] = 0; r[3] = 0;
       let sum = 0;
@@ -184,46 +228,95 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
       if (n > 0) perIp.set(addr, n); else perIp.delete(addr);
     };
     socket.on('close', release);
-    if (!identify) { accept(req, socket, null, release); return; }
+    const sid = (SID.exec(req.headers['sec-websocket-protocol'] || '') || [])[1] || null;
+    if (!identify) { accept(req, socket, null, release, addr, sid); return; }
     let done = false;
-    const go = account => { if (done) return; done = true; if (socket.destroyed) { release(); return; } accept(req, socket, account, release); };
+    const go = account => { if (done) return; done = true; if (socket.destroyed) { release(); return; } accept(req, socket, account, release, addr, sid); };
     setTimeout(() => go(null), 2000);
     Promise.resolve().then(() => identify(req)).then(a => go(typeof a === 'string' && a ? a : null), () => go(null));
   }
-  function accept(req, socket, account, release) {
+  function accept(req, socket, account, release, addr, sid) {
     const key = req.headers['sec-websocket-key'];
     const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-                 `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+                 `Sec-WebSocket-Accept: ${accept}\r\n${/(?:^|,)\s*nfs5\s*(?:,|$)/.test(req.headers['sec-websocket-protocol'] || '') ? 'Sec-WebSocket-Protocol: nfs5\r\n' : ''}\r\n`);
     socket.setNoDelay(true);
-    let host = nextHost++;
-    while (tabs.has((0x0A4D0100 + host) >>> 0)) host = nextHost++;
+    const known = sid ? sessions.get(sid) : null;
+    // the number alone is not enough for a signed-in player's place; a number that is taken by somebody else is no session
+    const back = known && known.account === account ? known : null;
+    const version = (/[?&]v=([\w.-]{1,24})/.exec(req.url || '') || [])[1] || '';
+    const proto = +((/[?&]p=(\d{1,4})/.exec(req.url || '') || [])[1] || 0);         // the page's online format (web/src/net/lan.ts LAN_PROTO)
+    const tab = back || newTab(account, known ? null : sid);
+    tab.version = version; tab.proto = proto;
+    if (back && tab.socket) { const old = tab.socket; tab.socket = null; old.destroy(); }        // the server had not noticed the break
+    tab.socket = socket; tab.addr = addr; tab.heard = Date.now();
+    log(back ? `tab ${ipText(tab.vip)} is back after ${tab.awayAt ? ((Date.now() - tab.awayAt) / 1000).toFixed(1) + ' s' : 'a break the server did not see'}`
+             : `tab ${ipText(tab.vip)} connected${account ? ` (signed in as ${account})` : ''}${version ? `, page ${version} format ${proto}` : ''} (${tabs.size} tabs)`);
+    tab.awayAt = 0;
+    tab.send(frame(K_HELLO, tab.vip, NETMASK, 0, 0, Buffer.from([back ? 1 : 0])));
+    for (const f of tab.kept.splice(0)) tab.send(f);
+    if (back) for (const c of clientsOf(tab)) ng.resumed(c);
+    read(tab, socket, release);
+  }
+  function newTab(account, sid, old = 0) {
+    const next = () => (0x0A4D0100 + 1 + (nextHost++ - 1) % 0xFEFE) >>> 0;     // 10.77.1.1 .. 10.77.255.254, then again from the start
+    let vip = old || next();
+    while (!old && tabs.has(vip)) vip = next();
     const tab = {
-      vip: (0x0A4D0000 + 0x100 + (host % 0xFEFF)) >>> 0, open: true, account, heard: Date.now(),
-      ping() { if (this.open) socket.write(Buffer.from([0x89, 0])); },
-      send(data) {
-        if (!this.open) return;
+      vip, proto: 0, version: '', open: true, socket: null, account, sid, addr: null, heard: Date.now(), awayAt: 0, kept: [],
+      since: Date.now(), n: FRAMES_SAVED, nt: performance.now(), left: 0, rtt: [], pinged: 0, silent: 0,
+      late() { return this.socket ? this.socket.writableLength : 0; },
+      ping() { if (this.socket) { this.pinged = performance.now(); this.socket.write(Buffer.from([0x89, 0])); } },
+      send(data) {                                     // away: lost, as a datagram is; the game's link sends what matters again
+        if (!this.socket) return;
+        if (this.socket.writableLength > LATE_MAX) { const s = this.socket; this.away('does not read'); s.destroy(); return; }
         const n = data.length;
         const h = n < 126 ? Buffer.from([0x82, n]) : n < 65536 ? Buffer.from([0x82, 126, n >> 8, n & 255]) : null;
         if (!h) return;
-        socket.write(Buffer.concat([h, data]));
+        this.socket.write(Buffer.concat([h, data]));
+      },
+      close(why) {                                     // for good: the player leaves the lobby and the race
+        if (!this.open) return;
+        this.open = false; tabs.delete(this.vip); if (this.sid) sessions.delete(this.sid);
+        for (const key of [...ng.clients.keys()]) if (key.startsWith(ipText(this.vip) + ':')) ng.drop(key);
+        for (const key of [...decided.keys()]) if (key.startsWith(ipText(this.vip) + ':')) decided.delete(key);
+        // what a player's connection was like: for how long, the way there and back (the pings' answers), the longest silence
+        const r = this.rtt.slice().sort((a, b) => a - b);
+        log(`tab ${ipText(this.vip)} gone (${why}); ${tabs.size} tabs; ${Math.round((Date.now() - this.since) / 1000)} s${r.length ? `, round trip ${r[r.length >> 1]} ms, worst ${r[r.length - 1]}` : ''}, longest silence ${(this.silent / 1000).toFixed(1)} s${this.left ? `, ${this.left} car states left out` : ''}`);
+        const s = this.socket; this.socket = null; if (s) s.destroy();
+      },
+      away(why) {                                      // the connection is gone, the player may come back
+        const n = this.addr ? [...tabs.values()].filter(t => !t.socket && t.addr === this.addr).length : 0;
+        if (!this.sid || !clientsOf(this).length || n >= AWAY_PER_IP) { this.close(why); return; }
+        this.socket = null; this.awayAt = Date.now();
+        log(`tab ${ipText(this.vip)} away (${why})`);
       },
     };
+    // tests only (server.mjs --net-sim <ms>[,<jitter ms>[,<stall %>]]): the way to a tab takes that long, in order as TCP
+    // keeps it; a stall is a lost segment that holds everything behind it for 250 ms
+    if (netSim) {
+      const now = tab.send, queue = [];
+      let ready = 0;
+      tab.send = data => {
+        const t = performance.now();
+        ready = Math.max(ready, t + netSim.ms + Math.random() * netSim.jitter + (Math.random() * 100 < netSim.stall ? 250 : 0));
+        queue.push(data);
+        setTimeout(() => now.call(tab, queue.shift()), ready - t);
+      };
+    }
     tabs.set(tab.vip, tab);
-    log(`tab ${ipText(tab.vip)} connected${account ? ` (signed in as ${account})` : ''} (${tabs.size} tabs)`);
-    tab.send(frame(K_HELLO, tab.vip, NETMASK, 0, 0, Buffer.alloc(0)));
+    if (sid) sessions.set(sid, tab);
+    return tab;
+  }
+  function read(tab, socket, release) {
     let buf = Buffer.alloc(0);
-    const close = why => {
-      if (!tab.open) return;
-      tab.open = false; tabs.delete(tab.vip); release();
-      for (const key of [...ng.clients.keys()]) if (key.startsWith(ipText(tab.vip) + ':')) ng.drop(key);
-      for (const key of [...decided.keys()]) if (key.startsWith(ipText(tab.vip) + ':')) decided.delete(key);
-      log(`tab ${ipText(tab.vip)} gone (${why}); ${tabs.size} tabs`);
-      socket.destroy();
-    };
-    tab.close = close;
+    // a connection this tab does not have any more says nothing for it
+    const lost = (why, final) => { release(); socket.destroy(); if (tab.socket !== socket) return; if (final) tab.close(why); else tab.away(why); };
     socket.on('data', d => {
-      tab.heard = Date.now();
+      if (tab.socket !== socket) return;
+      const now = Date.now();
+      if (now - tab.heard > tab.silent) tab.silent = now - tab.heard;
+      tab.heard = now;
       buf = buf.length ? Buffer.concat([buf, d]) : d;
       for (;;) {
         if (buf.length < 2) return;
@@ -231,20 +324,23 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
         let n = buf[1] & 127, off = 2;
         if (n === 126) { if (buf.length < 4) return; n = buf.readUInt16BE(2); off = 4; }
         else if (n === 127) { if (buf.length < 10) return; n = Number(buf.readBigUInt64BE(2)); off = 10; }
-        if (n > MAX_FRAME) { close('frame too big'); return; }
+        if (n > MAX_FRAME) { lost('frame too big', true); return; }
         const mask = masked ? buf.subarray(off, off + 4) : null;
         if (masked) off += 4;
         if (buf.length < off + n) return;
         const p = Buffer.from(buf.subarray(off, off + n));
         if (mask) for (let i = 0; i < n; i++) p[i] ^= mask[i & 3];
         buf = buf.subarray(off + n);
-        if (op === 2) onFrame(tab, p);
-        else if (op === 8) { socket.write(Buffer.from([0x88, 0])); close('closed'); return; }
+        if (!tab.open) return;
+        if (op === 2) { try { onFrame(tab, p); } catch (e) { log(`error in a frame of ${ipText(tab.vip)}: ${e && e.stack || e}`); } }
+        // a goodbye (the page was closed or left: 1001) is final, 4000 is lan.ts giving up a connection that has gone silent
+        else if (op === 8) { socket.write(Buffer.from([0x88, 0])); lost(p.length >= 2 ? `closed, code ${p.readUInt16BE(0)}` : 'closed', !(p.length >= 2 && p.readUInt16BE(0) === 4000)); return; }
+        else if (op === 10) { if (tab.pinged) { tab.rtt.push(Math.round(performance.now() - tab.pinged)); if (tab.rtt.length > 200) tab.rtt.shift(); tab.pinged = 0; } }
         else if (op === 9 && p.length <= 125) socket.write(Buffer.concat([Buffer.from([0x8a, p.length]), p]));
       }
     });
-    socket.on('close', () => close('socket closed'));
-    socket.on('error', e => close(e.code || e.message));
+    socket.on('close', () => lost('socket closed'));
+    socket.on('error', e => lost(e.code || e.message));
   }
 
   if (udpPort) {
@@ -253,7 +349,24 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     udp.on('error', e => log(`UDP error: ${e.message}`));
     udp.bind(udpPort, '0.0.0.0', () => log(`PC players: UDP on 0.0.0.0:${udpPort}`));
   }
+  // CONN: a planned restart: the process before left its players here (save, on SIGTERM); their pages come back within moments
+  function save() {
+    const list = [...tabs.values()].filter(t => t.sid && clientsOf(t).length).map(({ vip, sid, account, addr, kept }) => ({ vip, sid, account, addr, kept }));
+    const data = v8.serialize({ at: Date.now(), nextHost, tabs: list, decided: [...decided].map(([k, d]) => [k, { typed: d.typed, name: d.name, vip: d.tab ? d.tab.vip : 0 }]), lobby: ng.dump() });
+    fs.writeFileSync(stateFile, data, { mode: 0o600 });
+    log(`state kept for the next server: ${list.length} tabs, ${data.length} bytes`);
+  }
+  if (stateFile && fs.existsSync(stateFile)) try {
+    const d = v8.deserialize(fs.readFileSync(stateFile));
+    fs.unlinkSync(stateFile);
+    if (Date.now() - d.at < 60000) {
+      nextHost = d.nextHost;
+      for (const t of d.tabs) { const tab = newTab(t.account, t.sid, t.vip); tab.addr = t.addr; tab.kept = t.kept; tab.awayAt = Date.now(); }
+      for (const [k, x] of d.decided) if (tabs.has(x.vip)) decided.set(k, { typed: x.typed, name: x.name, tab: tabs.get(x.vip) });
+      ng.load(d.lobby, vip => tabs.get(vip) || { vip, open: false });
+    }
+  } catch (e) { log(`the state of the server before is not usable: ${e.message}`); }
   log(`online service up, log ${logFile}`);
-  return { upgrade, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
+  return { upgrade, save, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
 }
 export { ipText, ipNum };

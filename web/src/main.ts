@@ -13,10 +13,16 @@ import { attachInput } from './input';
 import { attachLan } from './net/lan';
 import { attachTouch } from './touch';
 import { attachSoftKeyboard } from './softkb';
+import { attachTouchBar } from './touchbar';
 import { startCloud, type CloudSync } from './cloud/sync';
-import { gfx, gfxEnv, setGfxForTest } from './quality';
+import { gfx, gfxChosen, gfxEnv, isMobile, setGfxForTest } from './quality';
+import { modsEnv } from './mods';
+import { RACE, watchRace, type RaceReport } from './gpu/perf';
+import { newVersion, raceState } from './update';
+declare const __BUILD__: string;
 
-const dev = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => j?.dev === true, () => false);
+const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean } | null;
+const dev = devInfo?.dev === true;
 const q = dev ? new URLSearchParams(location.search) : new URLSearchParams();
 setGfxForTest(q.get('gfx'));
 // NOW1: the PLAY page's "playing now": an open game page says it is here once a minute (a random id per tab, nothing else)
@@ -24,7 +30,8 @@ setGfxForTest(q.get('gfx'));
   const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
   sessionStorage.setItem('here', id);
   // only while the tab is shown: a game left in a background tab is not someone playing
-  const here = () => { if (!document.hidden) void fetch('/here', { method: 'POST', body: id, keepalive: true }).catch(() => {}); };
+  const here = () => { if (!document.hidden) void fetch('/here', { method: 'POST', body: id, keepalive: true }).then(r => r.status === 200 ? r.json() : null)
+    .then((j: { v?: string } | null) => { if (j?.v && j.v !== __BUILD__) newVersion(); }).catch(() => {}); };
   here(); setInterval(here, 60e3);
   document.addEventListener('visibilitychange', here);
 }
@@ -38,6 +45,7 @@ const toast = (s: string) => {
   toastEl.textContent = s; toastEl.classList.add('on');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 9000);
 };
+const touchBar = attachTouchBar(canvas, toast);
 
 let pendingLog: string[] = [];
 const toServer = q.get('log') === '1';
@@ -74,13 +82,27 @@ function attachAudio(memory: WebAssembly.Memory, ptr: number, stat: boolean) {
   for (const ev of ['mousedown', 'keydown', 'pointerdown', 'touchend']) window.addEventListener(ev, resume);
 }
 
+/** the display's rate: the median of its last frames */
+function displayHz(): () => number {
+  const d: number[] = []; let last = 0;
+  const f = (t: number) => { if (last && t > last) { d.push(t - last); if (d.length > 121) d.shift(); } last = t; requestAnimationFrame(f); };
+  requestAnimationFrame(f);
+  return () => d.length ? 1000 / [...d].sort((a, b) => a - b)[d.length >> 1] : 0;
+}
+/** the kind of system and browser, no versions of the system */
+function osName(): string {
+  const u = navigator.userAgent, b = /(Firefox|Edg|OPR|Chrome|Version)\/(\d+)/.exec(u.replace(/Chrome(?=.*(Edg|OPR)\/)/, ''));
+  return `${/Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /iPhone|iPad/.test(u) || (/Macintosh/.test(u) && isMobile()) ? 'iOS' : /Mac/.test(u) ? 'macOS' : /CrOS/.test(u) ? 'ChromeOS' : 'Linux'}, ${b ? (b[1] === 'Version' ? 'Safari' : b[1]) + ' ' + b[2] : '?'}`;
+}
+
 async function main() {
   if (!crossOriginIsolated) throw new Error('the page is not cross-origin isolated (COOP/COEP headers)');
   const info = await (await fetch('/nfs5.json', { cache: 'no-cache' })).json();
   setStatus('Loading the game module...');
   const module = await WebAssembly.compileStreaming(fetch('/nfs5.wasm', { cache: 'no-cache' }));
-  const env: Record<string, string> = { NFS5_SAVEDIR: '/save', ...gfxEnv() };
-  log(`[gfx] profile ${gfx()}`);
+  const mods = modsEnv();                       // MODS1: what the player turned off on the PLAY page
+  const env: Record<string, string> = { NFS5_SAVEDIR: '/save', ...gfxEnv(), ...mods };
+  log(`[gfx] profile ${gfx()}${Object.keys(mods).length ? ', off: ' + Object.keys(mods).join(' ') : ''}`);
   // the race's mode comes from the window when a race starts (renderer.ts raceMode); the canvas starts with it
   [canvas.width, canvas.height] = raceMode();
   for (const kv of (q.get('env') ?? '').split(',')) { const i = kv.indexOf('='); if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1); }
@@ -119,21 +141,33 @@ async function main() {
   });
   const g = globalThis as unknown as Record<string, unknown>;
   g.game = p;
-  void p.registered(HostKind.Input).then(r => { attachInput(p.memory, r.ptr, canvas); attachTouch(); attachSoftKeyboard(p.memory, canvas); });
+  void p.registered(HostKind.Input).then(r => { attachInput(p.memory, r.ptr, canvas); attachTouch(); touchBar.give(attachSoftKeyboard(p.memory, canvas, touchBar.changed)); });
   void p.registered(HostKind.Audio).then(r => attachAudio(p.memory, r.ptr, !!env.AUDIOSTAT && env.AUDIOSTAT !== '0'));
   // the game's Winsock (runtime/web/winsock_web.c) registers its mailbox at WSAStartup
-  void p.registered(HostKind.Lan).then(r => { g.lan = attachLan(p.memory, r.ptr, log, q.get('lan')); });
+  void p.registered(HostKind.Lan).then(r => { g.lan = attachLan(p.memory, r.ptr, log, q.get('lan'), s => { log('[lan] ' + s); toast(s); }); });
   const shots = (q.get('shots') ?? '').split(',').filter(Boolean).map(Number);
   const r = await p.registered(HostKind.Gpu);
-  const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots);
+  const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots, Number(q.get('gpuload')) || 0);
   g.stats = stats;
+  raceState(() => !!(stats.game.flags() & RACE));
   setStatus('');
   setInterval(() => {
     for (const [frame, px] of stats.shots) { stats.shots.delete(frame); void fetch('/test-shot/' + frame, { method: 'POST', body: px }); log(`[shot] frame ${frame}`); }
   }, 200);
+  // FPS1: the picture's size by the GPU's time, and one line about the machine after every race (gpu/perf.ts). The line goes to the
+  // server only when that asks for it (web/server.mjs --perf-log); it names no player
+  watchRace({ src: stats, game: stats.game, setScale: stats.setScale, log, hz: displayHz(),
+    // the player's own choice of the high profile stands above the measure
+    auto: gfxChosen() !== 'high' && q.get('autoscale') !== '0',
+    device: { adapter: stats.adapter, cores: navigator.hardwareConcurrency, mem: (navigator as { deviceMemory?: number }).deviceMemory ?? null, os: osName(), gfx: gfx() },
+    report: (r: RaceReport) => { if (devInfo?.perf) void fetch('/perf', { method: 'POST', body: JSON.stringify(r), keepalive: true }).catch(() => {}); } });
+  const gpuTime = stats.timer?.reader();
   if (toServer) { let last = 0; setInterval(() => {
     log(`[fps] ${(stats.frames - last) / 5} frames/s, frame ${stats.frames}, last segment ${stats.lastDraws} draws ${stats.lastVerts} verts, ${stats.textures} textures`);
     if (stats.frames > last) log(`[perf page] js per frame ${(stats.jsSum / (stats.frames - last)).toFixed(2)} ms (max ${stats.jsMax.toFixed(1)}), longest submit ${stats.submitMax.toFixed(1)} ms, longest gap between presents ${stats.gapMax.toFixed(1)} ms, gaps over 25 ms ${stats.slow}`);
+    const gpu = gpuTime?.(), f = Math.max(1, stats.frames - last);
+    log(`[perf gpu] ${stats.W}x${stats.H}: ${gpu ? `${gpu.all.toFixed(2)} ms a frame (scene ${gpu.scene.toFixed(2)}, cube ${gpu.cube.toFixed(2)}, bloom ${gpu.bloom.toFixed(2)}, present ${gpu.present.toFixed(2)})` : 'no clock'}, submit to done ${(stats.doneSum / f).toFixed(1)} ms, display frames ${(stats.rafs / 5).toFixed(0)}/s, ${stats.blocked} of them held back by the GPU`);
+    stats.rafs = 0; stats.blocked = 0; stats.doneSum = 0;
     stats.jsSum = 0; stats.jsMax = 0; stats.gapMax = 0; stats.slow = 0; stats.submitMax = 0;
     last = stats.frames;
   }, 5000); }

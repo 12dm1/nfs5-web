@@ -40,20 +40,22 @@ Native build: the pursuit stays off (`enter` in pu_pur.c), the static patches ke
 
 The PC's NET2 (`net_pursuit.cpp`) in `runtime/ext/pur_net_pursuit.cpp`:
 - MODE combo row 3 "Hot pursuit" on the create-game screen (`runtime/pu_ext.c` row table 006C1F40, now 4 rows);
-  `web/online/netgather.mjs` RACE_MODE_PURSUIT = 3 fills the racers up to 3 with bots (as the PC server.js).
+  `web/online/netgather.mjs` RACE_MODE_PURSUIT = 3 fills the racers up to 3 with bots (as the PC server.js); police players
+  do not count, and they start behind the racers (HPNET1).
 - Every client appends the same cops at the network race build (`0048D6A0` from 004B5051, `runtime/pu_net.c` after its
   bot-car fixes): the track's cop list (German / French by country), a clean cop setup block (built in code from the PC's
   dumped template: class 8, GEOMCONFIG FF), NUMCARS += cops (up to 5), COPS 1, RACE_TYPE 1.
-- The creator (slot 0) runs them and sends one BE packet per AI cop after its own car state (`0055D4D0` override in
-  pu_net.c): `[BE][0x80|car][flags 1 chase, 2 on the road][0][36 B state][slice][dir][0]`, 0x2C bytes; the server
+- The driver (the lowest slot still in the race, `docs/tasks/HPNET1-online-pursuit.md`; until 2026-12-25 always the creator)
+  runs them and sends one BE packet per AI cop after its own car state (`0055D4D0` override in pu_net.c):
+  `[BE][0x80|car][flags 1 chase, 2 on the road, 4 police][slips][36 B state][slice][dir][0]`, 0x2C bytes; the server
   relays any slot byte.
 - A client takes them at the hook 0048F61E (the stock code then drops them: no member has slot 0x80+), lets a parked cop
   out at the host's slice (00407890), makes it a remote car (real physics + human control tasks, +DAC 1), applies the
   state (004A0DF0) and the chase flag (+ECC bit 2: light bar / siren); `00490140` from 0049B9C8 says "fresh" for those
   cops so the physics tick moves them. A host bot becomes a remote car on a client at its first packet.
-- Rules per PC: each judges its own player; an arrest leaves the network race (DNF for the others).
-- The creator stays in the race when it is arrested (marked out, status 3): it runs the cops and the bots for every
-  client (the PC left the race, and everybody else's cops and bots stopped). Other players leave as on the PC.
+- Rules per PC: each judges its own player, the driver the bots too; since HPNET1 the others learn it from a state packet and the
+  results say ARRESTED (before: the arrest left the network race, DNF for the others).
+- Who is arrested stays in the race, marked out (status 3); when the driver goes, the next player takes the cops and the bots over.
 - Test: `node web/tools/online_test.mjs --mode 3 --env NETTEST_UI=1,NETTEST_TRACK=coastal [--hold 150] [--shot <regex>]`
   (PASS = race start, cars move, every game logs a wanted racer, every joiner applied the host's cop packets).
   2026-11-29 Coastal, host + joiner + 1 bot: PASS; 5 cops on both, cop slices equal on both sides (168/167/165/325/328),

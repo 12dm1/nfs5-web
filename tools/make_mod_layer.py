@@ -257,6 +257,9 @@ def main():
     # LM2: "24 hours..." in the Single Player menu (singleplayer.lay + Endurance.lay from the install's)
     import endurance_layouts
     n += len(endurance_layouts.build(a.pc, a.out))
+    # the online room's pages: the damage setting on the room's own page
+    import lobby_layouts
+    n += len(lobby_layouts.build(a.pc, a.out))
     print(f'{len(keys)} tracks, {n} files, {size / 1e6:.0f} MB -> {a.out}')
     print(' '.join(keys))
 

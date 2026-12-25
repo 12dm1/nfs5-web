@@ -42,7 +42,7 @@ export class HttpError extends Error {
 // ------------------------------------------------------------------------------------------------ limits ----
 /** A fixed-window counter per key; prune() drops the old windows (run every minute), and a map past `cap` keys is
  *  cleared (fail open rather than grow without end under a flood of addresses). */
-class Limit {
+export class Limit {
   constructor(max, windowMs, cap = 50000) { this.max = max; this.win = windowMs; this.cap = cap; this.m = new Map(); }
   entry(key, now) {
     let e = this.m.get(key);

@@ -174,7 +174,8 @@ int CarOfMatrix(int matrix) {
 void GlowRear(float* rec, int matrix, int a3, float intensity) {
     const uint8_t ch = ((const uint8_t*)rec)[0x4E];
     const int car = CarOfMatrix(matrix);
-    const bool cop = car && (Rd<uint32_t>(car, 0x52C) & 0x20);
+    const bool cop = car && ((Rd<uint32_t>(car, 0x52C) & 0x20) ||
+                             ((Rd<uint32_t>(car, 0x52C) & 0x200) && car != PursuitRules_HumanCop()));   // HPNET1: another police player
     ++g_glowCalls;
     (cop ? g_glowCop : g_glowOther)[ch & 15]++;
     if (!g_glowLogged && g_glowCalls >= 20000 && g_cfg.log) {
@@ -367,7 +368,9 @@ void __cdecl H_Lap(int car) {
     bool cop = false;
     int laps = 0;
     __try {
-        cop = (Rd<uint32_t>(car, 0x52C) & 0x200) && PursuitRules_CopResult() == 0 && Rd<int>(car, 0xB50) == 0;
+        // HPNET1: also in the 4 s between the team's result and the end of the player's race (its place and time were a
+        // finisher's then, and the summary listed the police player as "3:08.12")
+        cop = (Rd<uint32_t>(car, 0x52C) & 0x200) && Rd<int>(car, 0xB50) == 0;
         if (cop) { laps = *(int*)(uintptr_t)0x006573F0; *(int*)(uintptr_t)0x006573F0 = 99; }
     }
     __except (EXCEPTION_EXECUTE_HANDLER) { cop = false; }
@@ -406,6 +409,7 @@ void __fastcall H_BoardValue(int self, int, const char* text, int a, int b, int 
                 PursuitState rs;
                 const bool arrested = PursuitRules_Get(Rd<int>(car, 0x520), &rs) && rs.arrested;
                 if (arrested || b50 == 3 || b50 == 1) text = "DNF";
+                if (NetPursuit_Active() && (Rd<uint32_t>(car, 0x52C) & 0x200)) text = "COP";   // HPNET1: a police player
             }
         }
     }
@@ -489,6 +493,7 @@ void HudProbe() {
 // block in their colour (user 2026-10-16: the big centre text, scale 2, left the text
 // renderer's scale state on and every HUD text grew).
 const uint32_t kTrayQuad    = 0x00419F90;
+const uint32_t kTextBox     = 0x0053ECE0;
 const uint32_t kSchemeColor = 0x004204F0;
 const uint32_t kHudW = 0x006C1F00, kHudH = 0x006C1F04;   // web: the HUD's virtual size (runtime/pu_ext.c HUD_VW / HUD_VH)
 const uint32_t kHudTime = 0x0060CA1C;          // HTime: the style (fonts, colours) of the panels
@@ -545,8 +550,36 @@ void Text(const char* s, uint32_t argb, float x, float y, int font) {
     GCall(kQueueText, s, argb, x, y, 0, 1.0f, font, 1.0f, 1.0f);
 }
 
+// the width of a line in HUD units (0053ECE0: a font's text box; the queue's font is a visual's: +4 the drawer, its +4 the font)
+float TextWidth(const char* s, int font) {
+    const int drawer = font ? Rd<int>(font, 4) : 0, f = drawer ? Rd<int>(drawer, 4) : 0;
+    if (!f || !*s) return 0.0f;
+    float x = 0, y = 0, w = 0, h = 0;
+    GCall(kTextBox, f, s, &x, &y, &w, &h);
+    return w > 0.0f && w < 640.0f ? w : 0.0f;
+}
+
+// HPNET1: the racer who was arrested in the last 4 s, as the block says it ("KLAUS BUSTED"); online only
+const char* OthersArrest() {
+    static char line[32];
+    if (!NetPursuit_Active()) return nullptr;
+    const int n = *(const int*)(uintptr_t)kPerpCount, pi = *(const int*)(uintptr_t)kPlayerPerp;
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
+        const int car = i == pi ? 0 : *(const int*)(uintptr_t)(kPerps + 4 * i);
+        PursuitState s;
+        if (!car || !PursuitRules_Get(Rd<int>(car, 0x520), &s) || !s.arrested || s.lastEvent != 3 || s.lastEventAgoS >= 4.0f) continue;
+        snprintf(line, sizeof line, "%.10s BUSTED", (const char*)(uintptr_t)(Rd<uint32_t>(car, 0x558) + 0x17C));
+        for (char* c = line; *c; ++c) if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);
+        return line;
+    }
+    return nullptr;
+}
+
 void QueueHud() {
     HudProbe();
+    // not over the replay's bar, which has the same place: after the race, and online after the own one when the mouse moves (HPNET1)
+    const int bar = *(const int*)(uintptr_t)0x0060CA58;            // HReplay: +0C its state, 0 = not on the screen
+    if (*(const int*)(uintptr_t)0x005E99F4 == 2 || (bar && Rd<int>(bar, 0x0C) != 0)) return;
     const int ww = *(const int*)(uintptr_t)kWrongWay;
     const int tv = ww ? Rd<int>(ww, 0x10) : 0;
     const int font = tv ? Rd<int>(tv, 0x14) : 0;
@@ -561,8 +594,8 @@ void QueueHud() {
     }
     const uint32_t tick = *(const uint32_t*)(uintptr_t)kSimTick;
     const bool blink = ((tick / 16) & 1) != 0;
-    const float w = (float)g_cfg.hudW, h = 35.0f;
-    const float pad = 6.0f;
+    float w = (float)g_cfg.hudW;
+    const float h = 35.0f, pad = 6.0f;
     const uint32_t hi = st.hi | 0xFF000000u;
     // the text queue keeps only the pointer and draws at the flush: static buffers
     static char l1[48], l2[48], r1[16];
@@ -586,7 +619,7 @@ void QueueHud() {
         const float* hp = (const float*)(uintptr_t)(hc + 0x330);
         for (int i = 0; i < np && i < CARS_MAX; ++i) {
             const int R = *(const int*)(uintptr_t)(kPerps + 4 * i);
-            if (!R || R == hc || Rd<int>(R, 0xB50) != 0) continue;
+            if (!R || R == hc || Rd<int>(R, 0xB50) != 0 || (Rd<uint32_t>(R, 0x52C) & 0x200)) continue;   // HPNET1: no other police player
             PursuitState rs;
             const bool got = PursuitRules_Get(Rd<int>(R, 0x520), &rs);
             if (got && rs.arrested) continue;
@@ -638,6 +671,8 @@ void QueueHud() {
             show = true;
         }
     }
+    if (!msg)                                    // HPNET1: online everybody learns of an arrest
+        if (const char* m = OthersArrest()) { msg = m; cm = 0xFFFFD020u; show = true; }
     if (!show) return;
     if (msg) {                                   // the event replaces the first row
         static char lastMsg[48];
@@ -650,14 +685,22 @@ void QueueHud() {
         if (strlen(msg) > 12) r1[0] = 0;         // no room for SIREN / PULL OVER beside it
     }
 
+    // HPNET1: an online race has one font for both rows (GetHudStyle) and it is higher than the label's: the rows lay on each other,
+    // "ALL SUSPECTS BUSTED" stuck out of the block
+    const bool one = st.labelFont == st.valueFont;
+    const float y1 = one ? 1.0f : 3.0f, y2 = one ? 14.0f : 13.0f;
+    const float wr = !r1[0] ? 0.0f : one ? TextWidth(r1, st.labelFont) : (float)g_cfg.hudCharW * (float)strlen(r1);
+    const float need = TextWidth(l1, st.labelFont) + (r1[0] ? wr + 6.0f : 0.0f) + 2.0f * pad;
+    if (need > w) w = need;
+
     float x, y;
     BlockPos(w, h, x, y);
     static bool posLogged = false;
     if (!posLogged && g_cfg.log) { posLogged = true; Log("PUR9 hud: block at %.0f,%.0f size %.0f x %.0f ('%s' / '%s')", (double)x, (double)y, (double)w, (double)h, l1, l2); }
     Quad(x, y, w, h, 0x3F000000u, 0x3F000000u, 0xFF000000u, 0xFF000000u);   // the game's tray
-    Text(l1, c1, x + pad, y + 3.0f, st.labelFont);
-    if (r1[0]) Text(r1, cr, x + w - pad - (float)g_cfg.hudCharW * (float)strlen(r1), y + 3.0f, st.labelFont);
-    Text(l2, c2, x + pad, y + 13.0f, st.valueFont);
+    Text(l1, c1, x + pad, y + y1, st.labelFont);
+    if (r1[0]) Text(r1, cr, x + w - pad - wr, y + y1, st.labelFont);
+    Text(l2, c2, x + pad, y + y2, st.valueFont);
     if (meter > 0.0f) {
         const float bw = w - 2.0f * pad, yb = y + h - 6.0f;
         const float m = meter > 1.0f ? 1.0f : meter;

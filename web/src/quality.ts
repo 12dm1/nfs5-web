@@ -20,6 +20,10 @@ export function gfx(): Gfx {
   cached = v === 'high' || v === 'low' ? v : isMobile() ? 'low' : 'high';
   return cached;
 }
+/** what the player chose themselves; null: nothing, the machine decides */
+export function gfxChosen(): Gfx | null {
+  try { const v = localStorage.getItem(KEY); return v === 'high' || v === 'low' ? v : null; } catch { return null; }
+}
 export function setGfxForTest(v: string | null) { if (v === 'high' || v === 'low') cached = v; }
 
 /** the game's environment for the profile (runtime/pu_ext.c CARLOD, DRAW_X; runtime/pu_cube.c CUBE_EVERY) */

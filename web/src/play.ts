@@ -2,7 +2,8 @@
 // PLAY: signed in (or no cloud on this server, or "don't ask again"): straight to the game; else a chooser: a big
 // "Play as guest", then "Create account" / "Sign in", which open the account form. Everything a server or a player typed is put on the page as
 // text (textContent), never as markup.
-import { api, ago, CloudError, type Me } from './cloud/api';
+import { api, ago, CloudError, deviceLabel, type Me } from './cloud/api';
+import { MODS, readMods, saveMods } from './mods';
 import { downloadZip, filesOfZip, keepLocalBackup, localBackups, profilesIn, readLocal, readLocalBackup, restoreLocal, withGameLock } from './cloud/sync';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -76,6 +77,106 @@ play.addEventListener('click', async ev => {
   if (me && !me.user && store.get(NOASK) !== '1') openSign('new', go, true);
   else go();
 });
+
+// ---------------------------------------------------------------------------------------------- mods ----
+// MODS1: the "Mods" button beside PLAY: a switch for each thing in mods.ts, kept with Save; the game reads them when it starts
+{
+  const dlg = $<HTMLDialogElement>('dlg-mods'), list = $('mods-list'), open = $('mods'), err = $('mods-err');
+  const switches = new Map<string, HTMLInputElement>();
+  for (const m of MODS) {
+    const input = el('input', { type: 'checkbox', role: 'switch', id: `mod-${m.id}`, 'aria-describedby': `mod-${m.id}-t` });
+    switches.set(m.id, input);
+    input.addEventListener('change', depend);
+    list.append(el('label', { class: 'sw', for: `mod-${m.id}` }, el('span', {}, el('b', {}, m.name), el('small', { id: `mod-${m.id}-t` }, m.text)), input));
+  }
+  /** a mod that shows nothing without another one waits, greyed, while that one is off (its own setting stays) */
+  function depend() {
+    for (const m of MODS) {
+      const base = m.needs ? MODS.find(x => x.id === m.needs)! : null, waits = !!base && !switches.get(base.id)!.checked;
+      switches.get(m.id)!.disabled = waits;
+      $(`mod-${m.id}-t`).textContent = waits ? `Needs "${base!.name}".` : m.text;
+    }
+  }
+  const label = () => {
+    const on = readMods(), off = MODS.filter(m => !on[m.id]).length;
+    $('mods-n').textContent = off ? `${off} off` : '';
+  };
+  open.addEventListener('click', () => {
+    const on = readMods();
+    for (const [id, s] of switches) s.checked = on[id];
+    err.textContent = '';
+    depend();
+    dlg.showModal();
+  });
+  $('mods-form').addEventListener('submit', ev => {
+    ev.preventDefault();
+    if (!saveMods(Object.fromEntries([...switches].map(([id, s]) => [id, s.checked])))) {
+      err.textContent = 'This browser keeps no settings for this page (a private window?).';
+      return;
+    }
+    dlg.close();
+    label();
+  });
+  label();
+}
+
+// ---------------------------------------------------------------------------------------------- bugs ----
+// BUG1: "Report a bug" beside PLAY: the player's words, an optional contact and the facts the window lists, to web/cloud/reports.mjs
+{
+  const dlg = $<HTMLDialogElement>('dlg-bug'), text = $<HTMLTextAreaElement>('bug-text'), contact = $<HTMLInputElement>('bug-contact');
+  const err = $('bug-err'), send = $<HTMLButtonElement>('bug-go');
+  let facts: Record<string, string> = {};
+  /** the graphics card as WebGL names it ("ANGLE (NVIDIA, NVIDIA GeForce ...)"), else what WebGPU tells */
+  async function graphics(): Promise<string> {
+    try {
+      const gl = document.createElement('canvas').getContext('webgl'), x = gl?.getExtension('WEBGL_debug_renderer_info');
+      const name = gl && String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '');
+      gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      if (name) return name;
+    } catch { /* no WebGL */ }
+    try {
+      const g = (navigator as unknown as { gpu?: { requestAdapter(): Promise<{ info?: Record<string, string> } | null> } }).gpu, i = (await g?.requestAdapter())?.info;
+      if (i) return [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(' ');
+    } catch { /* no WebGPU */ }
+    return 'unknown';
+  }
+  async function collect() {
+    const n = navigator as Navigator & { deviceMemory?: number }, on = readMods(), off = MODS.filter(m => !on[m.id]).map(m => m.name);
+    facts = {
+      device: deviceLabel(),
+      browser: n.userAgent,
+      graphics: await graphics(),
+      screen: `${screen.width} x ${screen.height}, scale ${Math.round(devicePixelRatio * 100) / 100}`,
+      processor: `${n.hardwareConcurrency || '?'} threads${n.deviceMemory ? `, ${n.deviceMemory} GB or more memory` : ''}`,
+      mods: off.length ? `off: ${off.join(', ')}` : 'all on',
+    };
+    const list = { ...facts, 'game version': 'added by the server', ...(me?.user ? { account: me.user } : {}) };
+    $('bug-facts').replaceChildren(...Object.entries(list).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+  }
+  const view = (done: boolean) => { $('bug-form').hidden = done; $('bug-done').hidden = !done; };
+  $('bug').addEventListener('click', () => {
+    err.textContent = '';
+    view(false);
+    dlg.showModal();                       // what was typed before a Close is still there
+    text.focus();
+    void collect();
+  });
+  $('bug-ok').addEventListener('click', () => dlg.close());
+  $('bug-form').addEventListener('submit', async ev => {
+    ev.preventDefault();
+    err.textContent = '';
+    if (text.value.trim().length < 5) { err.textContent = 'Please write what went wrong.'; text.focus(); return; }
+    send.disabled = true;
+    try {
+      if (!facts.device) await collect();
+      $('bug-id').textContent = await api.report(text.value, contact.value, facts);
+      text.value = '';
+      view(true);
+      $('bug-ok').focus();
+    } catch (e) { err.textContent = errText(e); }
+    finally { send.disabled = false; }
+  });
+}
 
 // ------------------------------------------------------------------------------- sign in / create ----
 const sign = $<HTMLDialogElement>('dlg-sign');

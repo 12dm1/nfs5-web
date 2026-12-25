@@ -129,7 +129,7 @@ globalThis.location = { search: '?focus=1' };
 // the first element is the focus outline; the rest (own buttons, the pad keyboard) are inert stand-ins
 const element = () => ({ style: {}, children: [], appendChild(c){ this.children.push(c); }, replaceChildren(...c){ this.children = c; }, addEventListener(){}, textContent: '' });
 let elements = 0;
-globalThis.document = { createElement: () => elements++ ? element() : overlay, body: { appendChild() {} }, hasFocus: () => true };
+globalThis.document = { createElement: () => elements++ ? element() : overlay, body: { appendChild() {} }, hasFocus: () => true, addEventListener() {} };
 const canvas = { style: {}, addEventListener(name,fn){ canvasHandlers.set(name,fn); }, getBoundingClientRect(){ return { left:0,top:0,width:640,height:480 }; }, focus(){} };
 const inputBundle = await esbuild.build({ entryPoints: [path.join(root,'web/src/input.ts')], bundle: true, format:'esm', platform:'node', write:false });
 const { attachInput } = await import('data:text/javascript;base64,' + Buffer.from(inputBundle.outputFiles[0].contents).toString('base64'));

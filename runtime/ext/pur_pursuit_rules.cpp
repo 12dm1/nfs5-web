@@ -2,6 +2,7 @@
 // through GCall/GOrig (runtime/ext/pur_compat.h), hooks entered from runtime/pu_pur.c (pur_rules_* at the end).
 #include "pur_compat.h"
 #include "../pu_cars.h"
+#include "../pu_netrace.h"
 #include "pursuit_rules.h"
 #include "cop_ai.h"
 #include "pursuit_fx.h"
@@ -74,6 +75,10 @@ struct Perp {
 };
 Perp g_perps[CARS_MAX];
 int g_copResult = 0;          // PUR9: 1 cops win, 2 cops lose (player as a cop)
+// HPNET1: how the race ended, for the results page: it opens over the replay, where the rules start anew
+const uint32_t kLoopMode = 0x005E99F4;   // the race loop's mode, 2 = a replay
+uint32_t g_endArrested = 0;              // a bit a car
+int g_endCop = -1, g_endResult = 0;      // the police player's car, g_copResult
 uint32_t g_copResultTick = 0;
 bool g_copEnded = false;
 
@@ -166,6 +171,42 @@ void Ticket(Perp& st, int car, uint32_t tick, const char* how) {
 float AiLimit(int car);
 float NearestCop(int car);
 
+// HPNET1: in an online pursuit one game judges a car, its owner's (a player's own; the driver's for the bots), and the others
+// show what it says four times a second (the state packet of runtime/pu_netrace.c). Before, an arrest or a ticket was known
+// on one PC only: a police player never got a result, the cops held on to racers already let go, no radio, no HUD.
+struct Said { bool any = false; uint32_t at = 0; uint8_t p[24] = {}; };
+Said g_said[CARS_MAX];
+
+void Mirror(Perp& st, int car, int P, uint32_t tick, const uint8_t* p) {
+    const bool pursuit = (p[2] & 2) != 0, arrested = (p[2] & 8) != 0;
+    if (pursuit && !st.inPursuit) st.pursuitStart = st.levelSince = tick;
+    if (arrested && !st.arrested) st.arrestTick = tick;
+    if (pursuit && st.pursuitLast && tick > st.pursuitLast && tick - st.pursuitLast < 64) st.pursuitTicks += tick - st.pursuitLast;
+    st.pursuitLast = tick;
+    st.inPursuit = pursuit;
+    st.pulling = (p[2] & 4) != 0;
+    st.arrested = arrested;
+    st.tickets = p[3];
+    st.meter = p[4] / 255.0f;
+    st.level = p[5] > 5 ? 5 : p[5];
+    st.lastCopNear = tick - (uint32_t)(p[6] / 255.0f * g_cfg.evadeS * 64.0f);
+    const unsigned seq = p[18] | (unsigned)p[19] << 8;
+    if (seq != (st.eventSeq & 0xFFFF)) { st.eventSeq = seq; st.lastEvent = p[16]; st.lastEventTick = tick; }
+    ApplyLevel(P, st.level);
+    const bool hunted = (p[2] & 1) != 0 && !arrested && Rd<int>(car, 0xB50) == 0;
+    if ((Rd<int>(P, 0x78) != 0) != hunted) Wr<int>(P, 0x78, hunted ? 1 : 0);
+}
+
+// the own car after its arrest in an online race: it stays in the race, so it is stopped and kept there (the controls
+// 004991E0 reads right after the AI scheduler: 005E9664 buttons, bit 0 the handbrake, +2 throttle, +3 brake)
+void HoldOwnCar(int car) {
+    uint8_t* in = (uint8_t*)(uintptr_t)0x005E9664u;
+    const bool rolls = Speed(car) > 1.5f;
+    in[0] = (uint8_t)((in[0] & ~1u) | (rolls ? 0u : 1u));
+    in[2] = 0;
+    in[3] = rolls ? 127 : 0;                               // the brake of a standing car is its reverse gear
+}
+
 void TickPerp(int car, uint32_t tick) {
     const int idx = Rd<int>(car, 0x520);
     if (idx < 0 || idx >= CARS_MAX) return;
@@ -195,7 +236,14 @@ void TickPerp(int car, uint32_t tick) {
     // another player's car is only made wanted here, on the host, so its cops chase it
     const bool net = NetPursuit_Active();
     const int pi0 = *(const int*)(uintptr_t)kPlayerPerp;
-    const bool remoteHuman = net && !ai && (pi0 < 0 || pi0 > 15 || car != *(const int*)(uintptr_t)(kPerps + 4 * pi0));
+    const bool own = pi0 >= 0 && pi0 < CARS_MAX && car == *(const int*)(uintptr_t)(kPerps + 4 * pi0);
+    if (net && !own && ((Rd<uint32_t>(car, 0x52C) & 4) || !pu_net_driving())) {     // HPNET1: judged by its owner
+        const Said& said = g_said[idx];
+        if (said.any && (tick - said.at < 3 * 64 || st.arrested)) { Mirror(st, car, P, tick, said.p); return; }
+        if (st.arrested) { if (Rd<int>(P, 0x78) != 0) Wr<int>(P, 0x78, 0); return; }
+    }
+    // (below: this PC's own cars, and a car whose owner says nothing: a player with a page from before HPNET1)
+    const bool remoteHuman = net && !ai && !own;
     const bool judgeWanted = ai ? g_cfg.huntAi : (Rd<int>(car, 0xDAC) == 0 || (remoteHuman && !NetPursuit_Client()));
     if (ai && st.aiHeld && !st.pulling && !st.arrested) {
         Wr<int>(car, 0x42C, 0);
@@ -248,11 +296,11 @@ void TickPerp(int car, uint32_t tick) {
             Wr<int>(car, 0xB50, 3);
             Wr<int>(car, 0xB14, 0);
             Wr<int>(car, 0xB24, 99999);
-            // out of the network race: DNF for everyone. Not the game's creator: it runs the cops and the bots for every
-            // client (web PUR-W; the PC left, and the others' cops and bots stopped), so it stays in, marked out
-            if (net && NetPursuit_Client()) NetPursuit_LeaveRace();
-            else if (net) Log("NET2: the creator is arrested: out of the race, stays in to run the cops");
+            // HPNET1: online the arrested player stays in the race as one who has finished does: the summary is up, the
+            // others learn it, its game runs the cops and the bots on if it did (it left before: no result for anybody)
+            if (net && own) pu_netrace_end(NR_ARRESTED);
         }
+        if (net && own && st.raceEnded) HoldOwnCar(car);
         return;
     }
 
@@ -399,7 +447,10 @@ void TickPerp(int car, uint32_t tick) {
 void Tick() {
     const uint32_t tick = *(const uint32_t*)(uintptr_t)kSimTick;
     if (tick == g_lastTick) return;
-    if (tick < g_lastTick && g_lastTick != 0xFFFFFFFF) { g_copResult = 0; g_copEnded = false; }   // a new race
+    if (tick < g_lastTick && g_lastTick != 0xFFFFFFFF) {   // a new race
+        g_copResult = 0; g_copEnded = false;
+        for (Said& s : g_said) s = Said();
+    }
     g_lastTick = tick;
     CopAi_Tick();
     PursuitFx_Tick();
@@ -410,13 +461,17 @@ void Tick() {
     }
     // PUR9 phase 2: the player is a cop - every racer out = the cops win, a racer
     // finishing = they lose; the player's race ends 4 s later (B50 2 / 3).
+    // HPNET1: another police player is no racer (with two of them nobody could win), and online a racer is where its
+    // own PC says (runtime/pu_netrace.c), not where this one puts it.
     if (const int hc = HumanCopCar()) {
         int racing = 0, finished = 0;
+        const bool net = NetPursuit_Active();
         for (int i = 0; i < n && i < CARS_MAX; ++i) {
             const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
-            if (!car || car == hc) continue;
-            const int b50 = Rd<int>(car, 0xB50);
+            if (!car || car == hc || (Rd<uint32_t>(car, 0x52C) & 0x200)) continue;
             const int idx = Rd<int>(car, 0x520);
+            const int kind = net ? pu_netrace_kind(idx) : 0;
+            const int b50 = !net ? Rd<int>(car, 0xB50) : kind == NR_RACING ? 0 : kind == NR_FINISHED ? 2 : 3;
             const bool arrested = idx >= 0 && idx < CARS_MAX && g_perps[idx].car == car && g_perps[idx].arrested;
             if (b50 == 0 && !arrested) ++racing;
             else if (b50 == 2 && !arrested) ++finished;
@@ -436,6 +491,17 @@ void Tick() {
             Wr<int>(hc, 0xB50, g_copResult == 1 ? 2 : 3);
             Wr<int>(hc, 0xB14, g_copResult == 1 ? (int)tick : 0);
             Wr<int>(hc, 0xB24, g_copResult == 1 ? (int)tick - 0x1C0 : 99999);
+            if (net) pu_netrace_end(g_copResult == 1 ? NR_COPS_WIN : NR_COPS_LOSE);
+        }
+    }
+    if (*(const int*)(uintptr_t)kLoopMode != 2) {
+        const int hc = HumanCopCar();
+        g_endCop = hc ? Rd<int>(hc, 0x520) : -1;
+        g_endResult = g_copResult;
+        g_endArrested = 0;
+        for (int i = 0; i < n && i < CARS_MAX; ++i) {
+            const int car = *(const int*)(uintptr_t)(kPerps + 4 * i), idx = car ? Rd<int>(car, 0x520) : -1;
+            if (idx >= 0 && idx < CARS_MAX && g_perps[idx].car == car && g_perps[idx].arrested) g_endArrested |= 1u << idx;
         }
     }
 
@@ -473,15 +539,49 @@ LARGE_INTEGER g_pf = {}, g_pfLast = {};
 double g_pfSched = 0, g_pfTick = 0, g_pfSchedMax = 0, g_pfTickMax = 0;
 unsigned g_pfN = 0;
 
+// HPNET1: another player's car has no speed of its own here (its physics only follows the packets), and the game's own
+// +EC0 (speed along the road, 00417800) comes from that: the driver's cops took a joiner for a car that stands still and
+// never went after it. For the AI and the rules it has the speed of its last packet.
+struct OwnSpeed { int car; float v[3]; };
+OwnSpeed g_ownSpeed[CARS_MAX];
+int g_ownSpeeds = 0;
+void RemoteSpeeds(bool on) {
+    if (!on) {
+        for (int i = 0; i < g_ownSpeeds; ++i) memcpy((void*)(uintptr_t)(g_ownSpeed[i].car + 0x33C), g_ownSpeed[i].v, 12);
+        g_ownSpeeds = 0;
+        return;
+    }
+    g_ownSpeeds = 0;
+    if (!NetPursuit_Active()) return;
+    const int n = *(const int*)(uintptr_t)CARS_N_CARS;
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
+        const int car = *(const int*)(uintptr_t)(CARS_L_CARS + 4 * i);
+        if (!car || !Rd<int>(car, 0xDAC) || !Rd<int>(car, 0x3C)) continue;
+        float* v = (float*)(uintptr_t)(car + 0x33C);
+        const int16_t* said = (const int16_t*)(uintptr_t)(car + 0x4A);
+        const float* fwd = (const float*)(uintptr_t)(car + 0x3D0);
+        OwnSpeed& o = g_ownSpeed[g_ownSpeeds++];
+        o.car = car;
+        memcpy(o.v, v, 12);
+        for (int k = 0; k < 3; ++k) v[k] = said[k] * 0.01f;
+        Wr<float>(car, 0xEC0, v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2]);
+        if (Rd<uint32_t>(car, 0x52C) & 4) Wr<float>(car, 0xEC4, Speed(car));
+    }
+}
+extern "C" void pur_net_chase_flags(void);
+
 void __cdecl H_Scheduler() {
     LARGE_INTEGER a, b, c;
+    RemoteSpeeds(true);
     if (g_cfg.perf) { if (!g_pf.QuadPart) QueryPerformanceFrequency(&g_pf); QueryPerformanceCounter(&a); }
     GOrig(kScheduler);
+    pur_net_chase_flags();
     if (g_cfg.perf) QueryPerformanceCounter(&b);
     __try { Tick(); }
     __except (EXCEPTION_EXECUTE_HANDLER) {
         if (++g_faults <= 5) Log("PUR3 rules: fault");
     }
+    RemoteSpeeds(false);
     if (g_cfg.perf) {
         QueryPerformanceCounter(&c);
         const double s = (b.QuadPart - a.QuadPart) * 1000.0 / g_pf.QuadPart, r = (c.QuadPart - b.QuadPart) * 1000.0 / g_pf.QuadPart;
@@ -539,9 +639,23 @@ float HsLimit(int track, int s) {
 int g_hsTrack = -2;          // -2 unknown, -1 not an HS track
 char g_hsTrackName[33] = {};
 
+// the track's index in NFS4's table (it was read by the player's own offence detector only: in a second race on another
+// track the AI racers had the first one's limits until that ran)
+int HsTrack() {
+    const char* name = (const char*)(uintptr_t)kTrackName;
+    if (strncmp(name, g_hsTrackName, 32) != 0) {
+        memcpy(g_hsTrackName, name, 32);
+        g_hsTrack = -1;
+        for (int i = 0; i < 19; ++i)
+            if (_stricmp(name, kHsTracks[i]) == 0) g_hsTrack = i;
+        if (g_cfg.log) Log("PUR3 speed limits: track '%s' -> %s", name, g_hsTrack >= 0 ? "NFS4 table" : "stock 22 m/s");
+    }
+    return g_hsTrack;
+}
+
 // Speed limit for an AI racer's offence: NFS4's table on HS tracks, else 22 m/s.
 float AiLimit(int car) {
-    if (g_hsTrack >= 0) return HsLimit(g_hsTrack, Rd<int16_t>(car, 8));
+    if (g_cfg.speedLimits && HsTrack() >= 0) return HsLimit(g_hsTrack, Rd<int16_t>(car, 8));
     return 22.0f;
 }
 
@@ -616,16 +730,7 @@ float __cdecl H_SpeedLimit() {
             if (car && NearestCop(car) > g_cfg.aiWantedM) return 1e6f;
         }
         if (!g_cfg.speedLimits) return stock;
-        const char* name = (const char*)(uintptr_t)kTrackName;
-        if (strncmp(name, g_hsTrackName, 32) != 0) {
-            memcpy(g_hsTrackName, name, 32);
-            g_hsTrack = -1;
-            for (int i = 0; i < 19; ++i)
-                if (_stricmp(name, kHsTracks[i]) == 0) g_hsTrack = i;
-            if (g_cfg.log) Log("PUR3 speed limits: track '%s' -> %s", name,
-                               g_hsTrack >= 0 ? "NFS4 table" : "stock 22 m/s");
-        }
-        if (g_hsTrack < 0) return stock;
+        if (HsTrack() < 0) return stock;
         const int pi = *(const int*)(uintptr_t)kPlayerPerp;
         const int car = (pi >= 0 && pi < CARS_MAX) ? *(const int*)(uintptr_t)(kPerps + 4 * pi) : 0;
         if (!car) return stock;
@@ -712,3 +817,46 @@ extern "C" int pur_rules_detector_on(uint32_t vtable) {
     return 0;
 }
 extern "C" void pur_rules_detector(uint32_t P) { H_Detector((int)P, 0); }
+// HPNET1 the state packet of runtime/pu_netrace.c: [2] 1 wanted, 2 in pursuit, 4 pulled over, 8 arrested, 10h sent by the
+// game that runs the police [3] tickets [4] meter [5] level [6] how far it got away [7] ticket limit [16] last event
+// [17] roadblocks so far [18..19] how many events
+extern "C" void pur_rules_state_get(int idx, uint8_t* p) {
+    PursuitState s;
+    if (!g_installed || !NetPursuit_Active() || !PursuitRules_Get(idx, &s)) return;
+    p[2] = (uint8_t)((s.wanted ? 1 : 0) | (s.inPursuit ? 2 : 0) | (s.pullingOver ? 4 : 0) | (s.arrested ? 8 : 0) |
+                     (pu_net_driving() ? 0x10 : 0));
+    p[3] = (uint8_t)(s.tickets > 255 ? 255 : s.tickets);
+    p[4] = (uint8_t)(s.meter * 255.0f);
+    p[5] = (uint8_t)s.level;
+    p[6] = (uint8_t)(s.evadeProgress * 255.0f);
+    p[7] = (uint8_t)s.ticketLimit;
+    p[16] = (uint8_t)s.lastEvent;
+    p[17] = (uint8_t)CopAi_Roadblocks();
+    p[18] = (uint8_t)s.eventSeq; p[19] = (uint8_t)(s.eventSeq >> 8);
+}
+extern "C" void pur_rules_state_set(int idx, const uint8_t* p) {
+    if (!g_installed || !NetPursuit_Active() || idx < 0 || idx >= CARS_MAX) return;
+    Said& s = g_said[idx];
+    s.any = true;
+    s.at = *(const uint32_t*)(uintptr_t)kSimTick;
+    memcpy(s.p, p, sizeof s.p);
+    if (p[2] & 0x10) CopAi_NetRoadblocks(p[1], p[17]);
+}
+extern "C" int pur_rules_arrested(int idx) {
+    return g_installed && idx >= 0 && idx < CARS_MAX && g_perps[idx].car && g_perps[idx].arrested;
+}
+// how the race before the replay ended for a car (pu_ext.c, the Race Summary): 0 nothing to say, 1 arrested, 2 the police
+// player won, 3 lost
+extern "C" int pur_rules_end(int idx) {
+    if (!g_installed || idx < 0 || idx >= CARS_MAX) return 0;
+    if (idx == g_endCop) return g_endResult == 1 ? 2 : g_endResult == 2 ? 3 : 0;
+    return (int)(g_endArrested >> idx & 1u);
+}
+// HP2 the test dump (runtime/pu_probe.c): a car's pursuit state on this PC
+extern "C" int pur_rules_probe(int idx, int* wanted, int* tickets, int* limit, float* meter, int* arrested, int* result) {
+    PursuitState s;
+    if (!g_installed || !PursuitRules_Get(idx, &s)) return 0;
+    *wanted = s.wanted; *tickets = s.tickets; *limit = s.ticketLimit; *meter = s.meter; *arrested = s.arrested;
+    *result = g_copResult;
+    return 1;
+}

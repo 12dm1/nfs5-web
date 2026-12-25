@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cpu.h"
+#include "pu_cars.h"
 #include "decls.h"
 #include <math.h>
 
@@ -46,8 +47,12 @@ void sub_004f3e40_orig(CPU *); void sub_004f4450_orig(CPU *);
 
 #define RETURN_NAME 0x006E2F00u      /* patches/exe_v35.txt: the screen the frontend reopens after a Quick Race */
 
-static CPU *g_pc;
-static uint32_t g_esp;              /* the guest esp at the innermost override's entry */
+/* One of each per guest thread.  The network thread comes in here too (0048F61E, 004A0DF0), and guest threads change places in
+ * any guest loop (GUEST_BACKEDGE): with one CPU for all, the main thread, back from a guest call in the middle of the police AI,
+ * went on with the network thread's registers and stack, and that thread, stopped in its walk over the players, read garbage
+ * ("memory access out of bounds" in 0048F060 after 2-3 minutes of an online pursuit, HPNET1 2026-12-25) */
+static _Thread_local CPU *g_pc;
+static _Thread_local uint32_t g_esp;              /* the guest esp at the innermost override's entry */
 static int g_on = -1;               /* -1: not started yet */
 
 #ifdef __wasm__
@@ -388,7 +393,9 @@ void sub_004a8120(CPU *restrict c){
     IN(); pur_radio_audio_update(); OUT(0);
 }
 /* menu: the FE command dispatcher, thiscall(cmd) */
+void pu_options_cmd(const char *cmd);       /* pu_ext.c */
 void sub_0050d6d0(CPU *restrict c){
+    { const uint32_t cmd = MR32(c->esp + 4u); if (cmd && mem_is_committed(cmd + 15u)) pu_options_cmd((const char *)g_mem + cmd); }
     if (!enter(c) || !pur_menu_on()){ sub_0050d6d0_orig(c); return; }
     IN(); pur_menu_dispatch(c->ecx, ARG(0)); OUT(1);
 }
@@ -420,6 +427,8 @@ uint32_t pur_string(CPU *c, uint32_t id){
 #define NET_CALL(expr) do { if (!enter(c)) break; const uint32_t _e = g_esp, _a = c->eax; g_esp = c->esp; expr; g_esp = _e; g_pc = c; c->eax = _a; } while (0)
 void pur_net_build(CPU *c){ NET_CALL(pur_net_after_build()); }          /* 0048D6A0 from 004B5051, after ON1's slot fixes */
 void pur_net_send(CPU *c, uint32_t link){ NET_CALL(pur_net_host_send(link)); }   /* after the own car state (0055D4D0) */
+void pur_net_pending(void);
+void pur_net_late(CPU *c){ NET_CALL(pur_net_pending()); }                       /* pu_netrace.c, after a sim step */
 void pur_net_fed(CPU *c, uint32_t car){ NET_CALL(pur_net_fed_car(car)); }        /* 004A0DF0: a car got its state */
 /* 0055D4D0 before the send: byte [2] of the own BE car state = a player cop's siren (the others' light bar) */
 void pur_net_flags(CPU *c, uint32_t buf){ int f = -1; NET_CALL(f = pur_net_own_flags()); if (f >= 0) MR8(buf + 2u) = (uint8_t)f; }
@@ -431,12 +440,28 @@ void sub_004f4450(CPU *restrict c){
     const int id = (int)ARG(0);
     sub_004f4450_orig(c);
     if ((c->eax & 0xFFu) || !enter(c)) return;
-    if (pur_cop_cars_installed(id)) c->eax = (c->eax & ~0xFFu) | 1u;
+    if (pur_cop_cars_installed(id)){ c->eax = (c->eax & ~0xFFu) | 1u; return; }
+    /* a car this answers no for stops everybody's READY in an online game (0050A300, 0050A4F0) without a word in the log */
+    static int said[8], n;
+    for (int i = 0; i < n; i++) if (said[i] == id) return;
+    if (n < 8){ said[n++] = id; fprintf(stderr, "[online] car id %d is not among the installed cars\n", id); }
 }
-/* 00490140(car index) from 0049B9C8: the host's cops count as fresh (0) on a client, so the physics tick moves them */
+/* HPNET1: a bot this PC drives itself.  The position panel's dot asks how late its packets are (0042B4DE); none come, so it was red */
+int pu_netrace_on(void); int pu_net_driving(void);
+static int driven_here(int idx){
+    const uint32_t car = idx >= 0 && idx < CARS_MAX ? MR32(CARS_L_CARS + 4u * (uint32_t)idx) : 0;
+    return car && pu_netrace_on() && pu_net_driving() && !(MR32(car + 0x52Cu) & 4u);
+}
+/* 00490140(car index) from 0049B9C8: the host's cops count as fresh (0) on a client, so the physics tick moves them; every
+ * remote car then moves on by itself before it is pulled to its place (HPNET1, runtime/pu_netrace.c) */
+void pu_netrace_remote(uint32_t car, int pulled);
 void sub_00490140(CPU *restrict c){
-    if (RET != 0x0049B9CDu || !enter(c) || !pur_net_cop_fresh((int)ARG(0))){ sub_00490140_orig(c); return; }
-    c->eax = 0; POP32(c->eip);
+    if (RET == 0x0042B4E3u && driven_here((int)ARG(0))){ c->eax = 0; POP32(c->eip); return; }
+    if (RET != 0x0049B9CDu){ sub_00490140_orig(c); return; }
+    const int idx = (int)ARG(0);
+    if (enter(c) && pur_net_cop_fresh(idx)){ c->eax = 0; POP32(c->eip); }
+    else sub_00490140_orig(c);
+    pu_netrace_remote(c->esi, (int)c->eax <= 2);              /* 0049B8E0 keeps the car in esi */
 }
 
 /* ---- instruction hooks (runtime/pu_hooks.c) ---- */

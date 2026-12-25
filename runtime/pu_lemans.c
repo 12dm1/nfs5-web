@@ -50,6 +50,7 @@ uint32_t pur_call(uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
 #define HUD_TIME_VT 0x005B31A0u
 #define QUEUE_TEXT  0x00419E10u
 #define TRAY_QUAD   0x00419F90u
+#define TEXT_BOX    0x0053ECE0u           /* cdecl(font, text, &x, &y, &w, &h): a font's text box */
 #define SCHEME_COL  0x004204F0u
 
 static int g_cfg = -1;
@@ -482,6 +483,19 @@ static void text(const char *s, uint32_t argb, float x, float y, int font){
     pur_call(QUEUE_TEXT, 0, a, 9);
 }
 
+/* its width in HUD units; a queue's font is a visual's: +4 the drawer, that one's +4 the font (as pur_pursuit_fx.cpp TextWidth) */
+static float text_width(const char *s, int font){
+    const uint32_t drawer = font ? MR32((uint32_t)font + 4u) : 0, f = drawer ? MR32(drawer + 4u) : 0;
+    static float box[4];
+    box[2] = 0.0f;
+    if (f && *s){
+        const uint32_t a[6] = { f, (uint32_t)(uintptr_t)s, (uint32_t)(uintptr_t)&box[0], (uint32_t)(uintptr_t)&box[1],
+                                (uint32_t)(uintptr_t)&box[2], (uint32_t)(uintptr_t)&box[3] };
+        pur_call(TEXT_BOX, 0, a, 6);
+    }
+    return box[2] > 0.0f && box[2] < 640.0f ? box[2] : 7.0f * (float)strlen(s);
+}
+
 void lm_hud(void){
 #ifdef __wasm__
     light_update();
@@ -490,6 +504,8 @@ void lm_hud(void){
     /* not in the replay (the race loop's mode 005E99F4, copied from 00657424 by 00413CF0: 2 = a replay; pu_ext.c LOOP_MODE).
      * The HUD objects' +8 bit 1 was the first test: it is not set in every HUD layout (no tray at 1280 x 960, 2026-12-15) */
     if (MR32(0x005E99F4u) == 2u || !font) return;
+    /* nor under the replay's bar, which online comes with the mouse after the own race (HReplay +0C: 0 = not on the screen) */
+    if (MR32(0x0060CA58u) && MR32(MR32(0x0060CA58u) + 0x0Cu)) return;
     int lfont = (int)font, vfont = (int)font;
     uint32_t lcol = 0xFFB4B4B4u, vcol = 0xFFFAB400u;
     const uint32_t ht = MR32(HUD_TIME);
@@ -517,9 +533,11 @@ void lm_hud(void){
                                       (double)W, (double)H, (unsigned)lfont, (unsigned)vfont); }
     const uint32_t blink = ((MR32(SIMTICK) / 16) & 1) && left < 60.0 && !g_frozen;
     quad(x, y, w, bh, 0x3F000000u, 0x3F000000u, 0xFF000000u, 0xFF000000u);
-    text(l1, lcol, x + pad, y + 3.0f, lfont);
-    text(l2, blink ? hi : vcol, x + pad, y + 13.0f, vfont);
-    text(r1, lcol, x + w - pad - 7.0f * (float)strlen(r1), y + 3.0f, lfont);
-    text(r2, vcol, x + w - pad - 7.0f * (float)strlen(r2), y + 13.0f, vfont);
+    /* one font for both rows is higher than the panels' label font: the rows lay on each other (HPNET1, as the pursuit's block) */
+    const float y1 = y + (lfont == vfont ? 1.0f : 3.0f), y2 = y + (lfont == vfont ? 14.0f : 13.0f);
+    text(l1, lcol, x + pad, y1, lfont);
+    text(l2, blink ? hi : vcol, x + pad, y2, vfont);
+    text(r1, lcol, x + w - pad - text_width(r1, lfont), y1, lfont);
+    text(r2, vcol, x + w - pad - text_width(r2, vfont), y2, vfont);
 #endif
 }

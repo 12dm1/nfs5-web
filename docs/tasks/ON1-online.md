@@ -57,8 +57,8 @@ the lobby (server list again) it goes `GOBACK` to the main menu. The persona sho
   docs/tasks/PUR-W-web-pursuit.md): row table at 006C1F40
   (texts by the 004E06D0 override), 20 reads of COMMSPOSITIONAL moved to 00657404 and the car-state send gate
   (`patches/exe_v35.txt`, from `race_modes.cpp`).
-- `runtime/pu_net.c`: the game's creator sends the car state (BE) of every car nobody feeds for 1.5 s (the server's bots,
-  driven by its AI); the receive side uses the full car array (0048F665); the car the server announced for a bot slot
+- `runtime/pu_net.c`: the driver (the lowest slot still in the race, HPNET1; before: the game's creator) sends the car state (BE)
+  of every car nobody feeds (the server's bots, driven by its AI); the receive side uses the full car array (0048F665); the car the server announced for a bot slot
   is kept over the network race build (004B4B80 records, 0048D6A0 at 004B5051).
 
 ### Career tournaments (stage 1, server-owned)

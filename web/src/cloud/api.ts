@@ -47,6 +47,8 @@ export const api = {
   logout: () => json<Me>(call('POST', '/cloud/logout', {})),
   changePassword: (old: string, password: string) => json<{ ok: boolean }>(call('POST', '/cloud/password', { old, password })),
   remove: (password: string) => json<Me>(call('POST', '/cloud/delete', { password })),
+  /** BUG1: the PLAY page's "Report a bug" (web/cloud/reports.mjs): the report's number */
+  report: async (text: string, contact: string, facts: Record<string, string>) => (await json<{ id: string }>(call('POST', '/report', { text, contact, facts }))).id,
   taken: async (user: string) => (await json<{ taken: boolean }>(call('GET', `/cloud/taken?u=${encodeURIComponent(user)}`))).taken,
   /** the current save's zip, or a backup's */
   async download(backup?: string): Promise<Uint8Array> {

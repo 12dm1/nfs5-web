@@ -32,6 +32,7 @@ typedef struct {
     volatile int32_t pad_mode, rumble_seq;
     volatile float rumble_low, rumble_high;
     volatile int32_t rumble_ms;
+    volatile uint32_t key_box;          /* the Controllers page's key box to let go of (Esc in input.ts), taken by the frontend's tick */
 } Mail;
 static Mail g_mail = { .magic = 0x4B424D31u };
 
@@ -47,6 +48,7 @@ int host_pad_read(uint32_t *buttons, float *lx, float *rt, float *lt){
     *buttons = g_mail.pad_buttons; *lx = g_mail.pad_lx; *rt = g_mail.pad_rt; *lt = g_mail.pad_lt;
     return 1;
 }
+uint32_t host_key_box(void){ return __atomic_exchange_n(&g_mail.key_box, 0u, __ATOMIC_ACQ_REL); }
 void host_pad_rumble(float low, float high, int ms){
     g_mail.rumble_low = low; g_mail.rumble_high = high; g_mail.rumble_ms = ms;
     __atomic_add_fetch(&g_mail.rumble_seq, 1, __ATOMIC_RELEASE);

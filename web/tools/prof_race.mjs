@@ -24,7 +24,7 @@ const AT = arg('at', '') ? new RegExp(arg('at', '')) : null, DELAY = +arg('delay
 let atSeen = () => {}; const atPromise = new Promise(r => { atSeen = r; });
 const onLine = (line) => { if (AT && AT.test(line)) atSeen(); logFile?.write(line + '\n'); if (GREP.test(line)) console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}] ${line.slice(0, 220)}`); };
 
-const srv = spawn(process.execPath, [path.join(HERE, '../server.mjs'), '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = spawn(process.execPath, [path.join(HERE, '../server.mjs'), '--port', String(PORT), ...arg('server-args', '').split(' ').filter(Boolean)], { stdio: ['ignore', 'pipe', 'pipe'] });
 let buf = '';
 const feed = (d) => { buf += d.toString(); let i; while ((i = buf.indexOf('\n')) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, '')); buf = buf.slice(i + 1); } };
 srv.stdout.on('data', feed); srv.stderr.on('data', feed);

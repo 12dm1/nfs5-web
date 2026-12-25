@@ -1,7 +1,7 @@
 // nfs5-web WEB3: keyboard and mouse into the mailbox of runtime/web/input_web.c.
 // Layout (bytes): magic 0, msg_head 4, msg_tail 8, key_head 12, key_tail 16, mx 20, my 24, msgs 28 (256 * 12),
 // keys 3100 (256 * 16), dik 7196, vk 7452, then the pad: on 7708, buttons 7712, lx, rt, lt (floats) 7716; mode 7728 (from the
-// game: 0 frontend, 1 race menu, 2 driving), rumble seq 7732, low, high (floats) 7736, ms 7744.
+// game: 0 frontend, 1 race menu, 2 driving), rumble seq 7732, low, high (floats) 7736, ms 7744; key box to let go of 7748 (to the game).
 import { readFocusPage, readRaceFocusPage, readRows, moveFocus, focusActivationPoint, type FocusItem } from './focus-page';
 import { createPadKeyboard, type PadKeyboard } from './padkb';
 import { nextFocus, type FocusDirection } from './focus-geometry';
@@ -27,12 +27,19 @@ const K: Record<string, [number, number]> = {
   ArrowDown: [0xD0, 0x28], PageDown: [0xD1, 0x22], Insert: [0xD2, 0x2D], Delete: [0xD3, 0x2E], Pause: [0xC5, 0x13],
 };
 
+// the keys the game's Controllers page takes (0051C050 names them): letters, a few signs, Space, the arrows and their block, and the
+// numeric keypad's (the same keys to the game, NumLock on or off). In a race it reads no key while Shift, Ctrl or Alt is held.
+const BINDABLE = /^(Key[A-Z]|Space|Comma|Period|Slash|Semicolon|Equal|Bracket(Left|Right)|Backslash|Backquote|Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down)|Insert|Delete|Numpad([0-46-9]|Decimal))$/;
+
 /** The on-screen controls of a touch screen (touch.ts) as a second pad, merged with a real one while driving. */
 export const touchPad = { active: false, buttons: 0, lx: 0, rt: 0, lt: 0 };
 /** What the page's other parts need to know: the game's screen (0 frontend, 1 race menu, 2 driving), when a real pad last moved. */
 export const padState = { mode: -1, padAt: -1e9, rumble: (_ms: number) => { } };
-/** Text from outside the keyboard events (softkb.ts: a phone's on-screen keyboard): one character or a key by its code. */
-export const textInput = { char: (_c: string) => { }, key: (_code: string) => { } };
+/** The keys of the on-screen keyboard (softkb.ts), handled as a real keyboard's: a key by its code with the character it types
+ * ('' = none), or a character without a key. focused: the focus layer's item. */
+export const screenKeys = {
+  down: (_code: string, _ch: string, _shift: boolean, _repeat: boolean) => { }, up: (_code: string) => { }, char: (_c: string) => { }, focused: () => 0,
+};
 
 export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLElement) {
   // KB1 menu focus: on by default, ?focus=0 turns it off.
@@ -298,8 +305,19 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     if (focusWindow && focusWindow !== page.window) clearFocus();
     const item = page.items.find(x => x.id === focusId);
     if (focusId && !item) clearFocus();
-    // The game's binding control must receive the next physical key itself.
-    if (page.items.some(x => x.capturing)) return false;
+    // The game's binding control must receive the next physical key itself. It has no way out but a new key and says nothing
+    // about a key it does not take: Escape (the pad's B) lets go of it with the old key, and a line says what can be used.
+    // The pad's other buttons are no keyboard keys: they would come through as arrows and Enter.
+    const waiting = page.items.find(x => x.capturing);
+    if (waiting) {
+      if (e.code === 'Escape') {
+        if (down && !e.repeat) { consumedEscape = true; Atomics.store(i32, 7748 >> 2, waiting.id); }
+        return true;
+      }
+      if ((e as KeyboardEvent & { pad?: boolean }).pad) return true;
+      if (down && !e.repeat && !BINDABLE.test(e.code)) notice('This key cannot be used: take a letter, an arrow, Space or a key of the numeric keypad (Esc: keep the old one)');
+      return false;
+    }
     // A combo draws its rows in the expanded control and updates its hovered row on mouse move.
     const popup = page.items.find(x => x.expanded);
     if (popup) {
@@ -532,11 +550,14 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     gameKey(ev, true);
     window.setTimeout(() => gameKey(ev, false), 150);
   };
-  const tap = (code: string, ch: string) => {
-    const ev = (down: boolean) => key({ code, key: ch, altKey: false, ctrlKey: false, repeat: false, preventDefault() { } } as unknown as KeyboardEvent, down);
-    ev(true); ev(false);
+  const screenKey = (code: string, ch: string, shiftKey: boolean, repeat: boolean, down: boolean) => {
+    if (padkb?.open) { padkb.hide(); editing = true; }        // one keyboard at a time; the field stays the one typed in
+    key({ code, key: ch, altKey: false, ctrlKey: false, shiftKey, repeat, preventDefault() { } } as unknown as KeyboardEvent, down);
   };
-  textInput.key = code => tap(code, '');
+  screenKeys.down = (code, ch, shift, repeat) => screenKey(code, ch, shift, repeat, true);
+  screenKeys.up = code => { if (gameDown.has(code) || code === 'Escape') screenKey(code, '', false, false, false); };
+  screenKeys.char = c => { if (c.charCodeAt(0) < 256) msg(WM.CHAR, c.charCodeAt(0), 1); };
+  screenKeys.focused = () => focusId;
   // a letter, digit or space as its key (down + up, the character with it); anything else only as WM_CHAR (the game's
   // text is 8-bit: other characters are dropped)
   const typeChar = (c: string, press: (code: string, ch: string) => void) => {
@@ -546,7 +567,6 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     else if (c === ' ') press('Space', c);
     else if (c.charCodeAt(0) < 256) msg(WM.CHAR, c.charCodeAt(0), 1);
   };
-  textInput.char = c => typeChar(c, tap);
   // the pad's on-screen keyboard (padkb.ts) types straight to the game, past the focus layer
   const gameTap = (code: string, ch: string) => {
     const ev = { code, key: ch, altKey: false, ctrlKey: false, repeat: false, preventDefault() { } } as unknown as KeyboardEvent;
@@ -569,20 +589,25 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   // Window messages for the button: left 0x201/2, right 0x204/5, middle 0x207/8
   const btn = (b: number, down: boolean) => (b === 0 ? 0x201 : b === 2 ? 0x204 : 0x207) + (down ? 0 : 1);
   // iOS Safari sends emulated mouse events after a tap even when pointerdown was cancelled; the tap already reached the
-  // game (below), and the emulated mousedown's focus() would take the focus from the phone keyboard's field (softkb.ts),
-  // which closes the keyboard as soon as it opened. So mouse events shortly after a touch are dropped.
+  // game (below) and would be a second click. So mouse events shortly after a touch are dropped.
   let lastTouch = -1e9;
   window.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') lastTouch = performance.now(); }, { capture: true });
   window.addEventListener('pointerup', e => { if (e.pointerType === 'touch') lastTouch = performance.now(); }, { capture: true });
   const emulated = () => performance.now() - lastTouch < 1000;
   window.addEventListener('mousemove', e => { if (emulated()) return; clearFocus(); msg(WM.MOVE, wParam(e), pos(e)); });
+  /** a click or tap on a text field of the page: the keys are the field's until the page changes or Tab / Esc */
+  const pickField = (p: number) => {
+    const x = (p & 0xffff) * 640 / 65536, y = (p >>> 16) * 480 / 65536;
+    const page = focusEnabled && Atomics.load(i32, 7728 >> 2) === 0 ? readFocusPage(memory.buffer) : null;
+    editing = !!page?.items.some(t => t.kind === 'input' && x >= t.x && x < t.x + t.width && y >= t.y && y < t.y + t.height);
+    if (page && editing) focusWindow = page.window;
+  };
   el.addEventListener('mousedown', e => {
     e.preventDefault();
     if (emulated()) return;
     el.focus();
-    const p = pos(e), x = (p & 0xffff) * 640 / 65536, y = (p >>> 16) * 480 / 65536;
-    const item = focusEnabled && Atomics.load(i32, 7728 >> 2) === 0 ? readFocusPage(memory.buffer)?.items.find(t => t.kind === 'input' && x >= t.x && x < t.x + t.width && y >= t.y && y < t.y + t.height) : undefined;
-    editing = !!item;
+    const p = pos(e);
+    pickField(p);
     msg(btn(e.button, true), wParam(e), p);
   });
   window.addEventListener('mouseup', e => { if (!emulated()) msg(btn(e.button, false), wParam(e), pos(e)); });
@@ -597,6 +622,7 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     e.preventDefault();
     if (touchId !== null) return;
     touchId = e.pointerId; touchAt = performance.now(); touchPos = pos(e);
+    clearFocus(); pickField(touchPos);
     msg(WM.MOVE, 0, touchPos); msg(0x201, 1, touchPos);
   });
   el.addEventListener('pointermove', e => { if (e.pointerId === touchId) { touchPos = pos(e); msg(WM.MOVE, 1, touchPos); } });
@@ -722,6 +748,13 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     }
   };
   requestAnimationFrame(padTick);
+  // the Controllers page has the keyboard's keys only: someone with a pad or a touch screen is told so once
+  const controllersNote = window.setInterval(() => {
+    if (!wasOn && !matchMedia('(pointer: coarse)').matches || Atomics.load(i32, PAD_MODE) !== 0) return;
+    if (!readFocusPage(memory.buffer)?.items.some(x => x.kind === 'binding')) return;
+    clearInterval(controllersNote);
+    notice('These are the keys of the keyboard. A gamepad and the touch controls work beside them and need no setup');
+  }, 500);
   // the browser shows a pad to the page after its first button press: say so when it comes, and which layout it is read with
   window.addEventListener('gamepadconnected', e => notice(`Gamepad: ${e.gamepad.id.replace(/\s*\(.*$/, '') || 'connected'}` +
     (e.gamepad.mapping === 'standard' ? '' : ' (layout not standard: read as a standard pad)')));

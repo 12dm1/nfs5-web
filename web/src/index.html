@@ -5,10 +5,18 @@
 <title>NFS Porsche Unleashed</title>
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<!-- put on an iPhone's Home Screen the game opens without the browser's bars (an iPhone's page has no full screen: touchbar.ts) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Porsche">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/touch-icon.png">
 <style>
   html, body { margin: 0; height: 100%; background: #000; color: #bbb; font: 14px system-ui, sans-serif; overscroll-behavior: none; touch-action: none; -webkit-user-select: none; user-select: none; }
   #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
   canvas { max-width: 100%; max-height: 100%; aspect-ratio: 4 / 3; height: 100%; outline: none; cursor: none; }
+  /* a window narrower than the picture (a phone held upright): as wide as the window, not as high */
+  @media (max-aspect-ratio: 4/3) { canvas { width: 100%; height: auto; } }
   #status { position: fixed; left: 8px; bottom: 8px; white-space: pre; pointer-events: none; }
   #status.ended { inset: 0; display: flex; align-items: center; justify-content: center; gap: .5em; font-size: 18px; pointer-events: auto; }
   a { color: #fff; }
@@ -16,6 +24,12 @@
            background: rgba(20, 20, 22, .92); color: #e8e6e3; border-left: 3px solid #c8102e; border-radius: 4px; padding: 8px 12px; font-size: 14px;
            pointer-events: none; opacity: 0; transition: opacity .4s; z-index: 10; }
   #toast.on { opacity: 1; }
+  /* a new version is out (update.ts) */
+  #update { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); max-width: calc(100vw - 32px); box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+            background: rgba(20, 20, 22, .95); color: #e8e6e3; border-left: 3px solid #c8102e; border-radius: 4px; padding: 10px 12px; font-size: 14px; z-index: 11; }
+  #update[hidden] { display: none; }
+  #update button { font: inherit; color: #fff; background: #c8102e; border: 0; border-radius: 4px; padding: 8px 14px; cursor: pointer; flex: none; }
+  #update button:last-child { background: #3a3a3e; }
 </style>
 </head>
 <body>

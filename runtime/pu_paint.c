@@ -470,7 +470,7 @@ int pu_head_boxes(float *out, int max){
     int n = (int)MR32(CARS_N_CARS), k = 0; if (n > CARS_MAX) n = CARS_MAX;
     for (int i = 0; i < n && k < max; i++){
         const uint32_t car = MR32(CARS_L_CARS + 4u * (uint32_t)i);
-        if (!head_ptr(car) || car == me) continue;
+        if (!head_ptr(car) || car == me || !MR8(car + 0x7Fu)) continue;            /* +7F 0: a car off the road */
         float p[3], r[9], fr[3], re[3];
         memcpy(p, g_mem + car + 0x330, 12); memcpy(r, g_mem + car + 0x364, 36);   /* rows: right, up, forward */
         axle_local(car, fr, re);
@@ -607,7 +607,7 @@ int pu_bot_lamps(float *out, int max){
     float lst[CARS_MAX][12], dist[CARS_MAX];
     for (int i = 0; i < n; i++){
         const uint32_t car = MR32(CARS_L_CARS + 4u * (uint32_t)i);
-        if (!head_ptr(car) || car == me) continue;
+        if (!head_ptr(car) || car == me || !MR8(car + 0x7Fu)) continue;
         if (tp >= 0 && tp < 9 && MR32(0x00606AC4u) > 200){ const float full = 100.0f; memcpy(g_mem + car + 0x4E4 + 4 * tp, &full, 4); }
         const uint32_t r3d = MR32(car + 0x74Cu), lb = head_ptr(r3d) ? MR32(r3d + 0x2D4u) : 0;
         if (!head_ptr(lb)) continue;

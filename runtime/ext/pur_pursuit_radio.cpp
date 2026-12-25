@@ -349,6 +349,10 @@ float Dist(int a, int b) {
 
 float Speed(int car) {
     const float* v = (const float*)(uintptr_t)(car + 0x33C);
+    if (Rd<int>(car, 0xDAC) && Rd<int>(car, 0x3C)) {              // HPNET1: another player's car: its last packet's speed, cm/s
+        const int16_t* s = (const int16_t*)(uintptr_t)(car + 0x4A);
+        return std::sqrt((float)s[0] * s[0] + (float)s[1] * s[1] + (float)s[2] * s[2]) * 0.01f;
+    }
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
 
@@ -890,6 +894,7 @@ void TickBody() {
     if (tick == g_lastTick) return;
     if (g_newRace || (tick < g_lastTick && g_lastTick != 0xFFFFFFFF)) {   // a new race
         g_auto = AutoState();
+        for (AiWatch& w : g_aiWatch) w = AiWatch();
         g_newRace = false;
     }
     g_lastTick = tick;
@@ -899,7 +904,9 @@ void TickBody() {
 }
 
 void __cdecl H_AudioUpdate() {
+    NetPursuit_SirenCars(true);
     GOrig(kAudioUpdate);
+    NetPursuit_SirenCars(false);
     Radio_Tick();
 }
 

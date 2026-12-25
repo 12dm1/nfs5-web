@@ -320,7 +320,7 @@ try {
   const many = [];
   for (let i = 0; i < 20; i++) many.push(await ws(null, null).then(x => { x.s.headers = 1; return x; }));
   const manyIp = [];
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 66; i++) {
     manyIp.push(await new Promise(resolve => {
       const s = net.connect(PORT, '127.0.0.1', () => s.write(`GET /lan HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nX-Real-IP: 10.9.9.9\r\n` +
         `Sec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`));
@@ -328,7 +328,7 @@ try {
       s.on('error', () => resolve({ s, ok: false }));
     }));
   }
-  check('online: 16 connections per address, then refused', manyIp.filter(x => x.ok).length === 16, `${manyIp.filter(x => x.ok).length} accepted`);
+  check('online: 64 connections per address, then refused', manyIp.filter(x => x.ok).length === 64, `${manyIp.filter(x => x.ok).length} accepted`);
   check('online: loopback connections nginx did not name are not limited per address', many.every(x => x.ok));
   for (const x of [...many, ...manyIp]) x.s.destroy();
   check('the server is still alive at the end', !srv.dead && (await req('GET', '/cloud/me')).status === 200);

@@ -183,6 +183,8 @@ struct CopAiConfig {
 void CopAi_Configure(const CopAiConfig& cfg);
 void CopAi_Tick();
 unsigned CopAi_Roadblocks();       // roadblocks placed so far (for the radio)
+void CopAi_NetRoadblocks(int from, uint8_t count);   // HPNET1: ... by the player whose game runs the police
+void CopAi_TakeOver(int car, bool road);             // HPNET1: this game runs that cop from now on
 void CopAi_PullOver(int car);
 int CopAi_LastSwapTick();         // sim tick of the last change-cop-car swap (its jump is not a reset)      // steer a stopping (puppet) car to the race's right-hand roadside
 bool CopAi_Wanted();

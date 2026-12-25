@@ -64,7 +64,7 @@ mask per car). That needs a decision. The broken-glass path was not exercised (n
 When `graphicsettings.lay` is read, its `Graphics.Resolutions` row is edited in place with same-length changes: the
 combo box, its label and the two rectangles at y 228/230 get `state=hidden`. The rows under it (WideScreen, CarDetail,
 CarChrome, SpecialFX, ViewDistance) each move up 18 px. `RES_OPTION=1` keeps the row. `pu_patch_read` now picks the
-layout by file name; the old `optiontabs.lay` Controllers-tab hide is unchanged.
+layout by file name; the old `optiontabs.lay` Controllers-tab hide was unchanged (gone since OPT1).
 
 Not checked yet. Next steps:
 1. `node web/tools/race_look.mjs --port 8137 --profile <dir> --steps "OPTIONS,wait:3,dumpall"`, then click the graphics tab

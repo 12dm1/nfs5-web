@@ -631,6 +631,28 @@ bool RacerSpan(const Slices& sl, int rd, int& lead, int& rear) {
     return lead >= 0;
 }
 
+// Slices from a to b along the race direction (a circuit: the short way round).
+int SlicesAhead(const Slices& sl, int rd, int a, int b) {
+    int d = b - a;
+    if (sl.ring) { if (d > sl.n / 2) d -= sl.n; if (d < -sl.n / 2) d += sl.n; }
+    return d * rd;
+}
+
+// HPNET1: the last of the players in police cars who stand behind slice `from` (the rearmost racer's), -1 = none.
+int RearPolice(const Slices& sl, int rd, int from) {
+    const int n = *(const int*)(uintptr_t)kPerpCount;
+    int last = -1, worst = 0;
+    for (int i = 0; i < n && i < CARS_MAX; ++i) {
+        const int car = *(const int*)(uintptr_t)(kPerps + 4 * i);
+        if (!car || !(Rd<uint32_t>(car, 0x52C) & 0x200)) continue;
+        const int s = Rd<int16_t>(car, 8);
+        if (s < 0 || s >= sl.n) continue;
+        const int d = SlicesAhead(sl, rd, from, s);
+        if (d < worst) { worst = d; last = s; }
+    }
+    return last;
+}
+
 float LapLength(const Slices& sl) {
     float len = 0;
     for (int i = 0; i + 1 < sl.n; ++i) {
@@ -643,6 +665,8 @@ float LapLength(const Slices& sl) {
     return len;
 }
 
+void NewRace(int tick);
+
 int Director(int A) {
     const int C = Rd<int>(A, 4);
     const int idx = C ? Rd<int>(C, 0x520) : -1;
@@ -650,13 +674,7 @@ int Director(int A) {
     const int tick = *(const int*)(uintptr_t)kSimTick;
     Slices sl;
     if (!GetSlices(sl)) return 0;
-    if (g_dirRace < 0 || tick < g_dirLast) {
-        for (DirCop& d : g_dir) d = DirCop();
-        g_dirRace = tick;
-        g_dirGrid = g_dirAhead = g_dirRoute = 0;
-        g_dirAheadSlice = -1;
-        g_dirUsedN = 0;
-    }
+    if (g_dirRace < 0 || tick < g_dirLast) NewRace(tick);
     g_dirLast = tick;
     DirCop& dc = g_dir[idx];
     if (dc.car != C) { dc = DirCop(); dc.car = C; }
@@ -684,6 +702,13 @@ int Director(int A) {
     if (dc.spawns == 0 && g_dirGrid < gridWant) {
         const int k = g_dirGrid++;
         slice = Walk(sl, rear, -rd, 25.0f + 10.0f * (float)k, &walked);
+        // behind every player in a police car too: with two of them it stood between them (one alone is 3 slices behind the
+        // last racer, there the 25 m are enough)
+        const int last = RearPolice(sl, rd, rear);
+        if (last >= 0) {
+            const int past = Walk(sl, last, -rd, 10.0f + 10.0f * (float)k);
+            if (SlicesAhead(sl, rd, slice, past) < 0) slice = past;
+        }
         dc.ambush = 0;
         dc.grid = true;
         what = "behind the grid";
@@ -1760,6 +1785,48 @@ void __cdecl H_Planner(int car) {
 
 unsigned CopAi_Roadblocks() { return g_roadblocks; }
 
+// HPNET1: the roadblocks of the game that runs the police, for the radio of the others (its counter's low byte, from the
+// state packet of that player)
+void CopAi_NetRoadblocks(int from, uint8_t count) {
+    static int whose = -1;
+    static uint8_t last = 0;
+    if (from == whose) g_roadblocks += (uint8_t)(count - last);
+    whose = from;
+    last = count;
+}
+
+// HPNET1: this game runs the police from now on (pur_net_pursuit.cpp pur_net_take_over). A car on the road goes on from
+// where it is, as a patrol of the stock state machine (state 2, made as 00403E40 makes it) that chases as soon as it meets
+// somebody wanted; one that is off the road comes back as any lost cop does, behind the last racer.
+namespace { void NewRace(int tick); }
+void CopAi_TakeOver(int car, bool road) {
+    __try {
+        const int tick = *(const int*)(uintptr_t)kSimTick;
+        const int idx = Rd<int>(car, 0x520);
+        const int A = idx >= 0 && idx < CARS_MAX ? *(const int*)(uintptr_t)(kAiObjects + 4 * idx) : 0;
+        if (!A) return;
+        if (g_dirRace != tick) NewRace(tick);
+        DirCop& dc = g_dir[idx];
+        dc = DirCop();
+        dc.car = car;
+        dc.spawns = 1;
+        dc.since = tick;
+        Wr<int>(car, 0xED4, car);
+        if (!road) return;
+        const uint32_t mem = GCall(0x0040B530u, 8);
+        if (!mem) return;
+        const uint32_t patrol = GThis(0x0040B5D0u, mem, car);
+        if (const uint32_t old = Rd<uint32_t>(A, 8)) GThis(*(const uint32_t*)(uintptr_t)(*(const uint32_t*)(uintptr_t)old + 4), old, 1);
+        Wr<uint32_t>(A, 0x08, patrol);
+        Wr<int>(A, 0x0C, 2);
+        Wr<int>(A, 0x20, 0);
+        Wr<int>(A, 0x54, 0);
+        Wr<int>(A, 0x58, 0);
+        Wr<int>(A, 0x64, -1);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 void CopAi_PullOver(int car) {
     __try {
         Slices sl;
@@ -2141,6 +2208,25 @@ void SwapTick(const Slices& sl, int tick) {
 
 // Per sim tick in a pursuit race: cops stand still through the countdown, and
 // cops that chase nobody hunt silently.
+// nothing of the race before is left: the plan, and (HPNET1) what the cops did and where the racers drove in it - at the
+// start of a second race those ticks were all "later than now", so the roles went to cops of the first one
+void NewRace(int tick) {
+    for (int k = 0; k < CARS_MAX; ++k) {
+        g_dir[k] = DirCop();
+        g_cops[k] = CopState();
+        g_trails[k] = Trail();
+        g_tspeed[k] = TSpeed();
+        g_silent[k] = g_idleWreck[k] = g_crashCar[k] = 0;
+        g_fullRate[k] = false;
+    }
+    g_dirRace = g_dirLast = tick;
+    g_dirGrid = g_dirAhead = g_dirRoute = 0;
+    g_dirAheadSlice = -1;
+    g_dirUsedN = 0;
+    g_rbAnnounced = -100000;
+    FlowReset(0);
+}
+
 void PursuitRaceTick() {
     if (!DirectorOn()) return;
     const int tick = *(const int*)(uintptr_t)kSimTick;
@@ -2163,15 +2249,7 @@ void PursuitRaceTick() {
     }
     // a new race (also a restart of the same one): the sim tick went back
     if (tick < g_dirLast || g_dirRace < 0) {
-        for (DirCop& d : g_dir) d = DirCop();
-        for (int& m : g_silent) m = 0;
-        g_dirRace = tick;
-        g_dirGrid = g_dirAhead = g_dirRoute = 0;
-        g_dirAheadSlice = -1;
-        g_dirUsedN = 0;
-        g_rbAnnounced = -100000;
-        for (int k = 0; k < CARS_MAX; ++k) { g_crashCar[k] = 0; g_fullRate[k] = false; }
-        FlowReset(0);
+        NewRace(tick);
         if (g_cfg.log) Log("PUR13 director: new race at tick %d", tick);
     }
     g_dirLast = tick;

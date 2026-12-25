@@ -55,13 +55,24 @@ export function onlineEvents(list) {
 
 // One tournament run by a game. Entrants are fixed at the first race: slot -> { name, bot }.
 export function createTournament(def, log) {
-  const T = { def, race: 0, entrants: new Map(), results: [], done: false };
+  const T = { def, race: 0, entrants: new Map(), left: [], results: [], done: false };
   T.current = () => def.races[T.race];
   T.directive = () => {
     const r = T.current();
     return r ? `race ${T.race + 1}/${def.races.length} laps=${r.laps} reverse=${r.reverse} track=${TRACK_NAMES[r.track]}` : 'over';
   };
-  T.enter = (slot, name, bot) => { if (!T.entrants.has(slot)) T.entrants.set(slot, { name, bot, points: 0, money: 0, time: 0 }); };
+  // Before each race: who sits where, [{ slot, name, bot }]. Points belong to the player, not to the slot: somebody else in a slot
+  // starts from nothing, a player who left stays in the table and has the points again when back (in any slot).
+  T.enter = list => {
+    const key = m => (m.bot ? 'bot ' : 'player ') + m.name;
+    const change = list.filter(m => T.entrants.get(m.slot)?.key !== key(m));
+    for (const m of change) if (T.entrants.has(m.slot)) { T.left.push({ slot: m.slot, e: T.entrants.get(m.slot) }); T.entrants.delete(m.slot); }
+    for (const [slot, e] of T.entrants) if (!list.some(m => m.slot === slot)) { T.left.push({ slot, e }); T.entrants.delete(slot); }
+    for (const m of change) {
+      const k = T.left.findIndex(x => x.e.key === key(m));
+      T.entrants.set(m.slot, k >= 0 ? T.left.splice(k, 1)[0].e : { name: m.name, bot: m.bot, key: key(m), points: 0, money: 0, time: 0, races: T.race });
+    }
+  };
   // places: slot -> place 1..8 (absent = did not finish: no points), times: slot -> 1/64 s
   T.finish = (places, times = new Map()) => {
     const r = T.current();
@@ -79,14 +90,15 @@ export function createTournament(def, log) {
     T.race++;
     if (T.race >= def.races.length) {
       T.done = true;
-      T.standings().forEach((s, i) => { s.e.money += def.finalPrize[i] || 0; s.final = def.finalPrize[i] || 0; });
+      T.standings().forEach((s, i) => { s.e.money += def.finalPrize[i] || 0; s.e.final = def.finalPrize[i] || 0; });
     }
     log(`  tournament ${def.title}: race ${T.race} done`);
     return row;
   };
-  T.standings = () => [...T.entrants.entries()].map(([slot, e]) => ({ slot, e }))
-    .sort((a, b) => def.rally ? (a.e.time - b.e.time || b.e.money - a.e.money)
+  T.standings = () => [...[...T.entrants.entries()].map(([slot, e]) => ({ slot, e })), ...T.left]
+    .sort((a, b) => def.rally ? (T.missed(b.e) ? 1 : 0) * -1 + (T.missed(a.e) ? 1 : 0) || (a.e.time - b.e.time || b.e.money - a.e.money)
                               : (b.e.points - a.e.points || b.e.money - a.e.money || a.e.time - b.e.time));
-  T.table = () => T.standings().map((s, i) => `${i + 1}. ${s.e.name} ${s.e.points} pts${s.final ? `, prize ${s.final} DM` : ''}`);
+  T.missed = e => e.races > 0 || T.left.some(x => x.e === e);       // a rally's time counts for all of it only
+  T.table = () => T.standings().map((s, i) => `${i + 1}. ${s.e.name} ${s.e.points} pts${s.e.final ? `, prize ${s.e.final} DM` : ''}`);
   return T;
 }
