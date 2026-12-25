@@ -9,8 +9,8 @@ export type Mod = {
   off: Record<string, string>;             // the game's environment when it is off (runtime/)
 };
 export const MODS: Mod[] = [
-  { id: 'headlights', name: 'New headlights', off: { HEADLIGHTS: '0' },       // runtime/pu_paint.c pu_head_frame
-    text: 'Real beams on the road, on walls and on other cars, with shadows. Off: the headlights of the original game; on some tracks the nights are very dark then.' },
+  { id: 'headlights', name: 'New headlights', off: { HEADLIGHTS: '0' },       // runtime/pu_paint.c pu_head_frame, pu_head_old; main.ts: the lamps' glare (LAMP1)
+    text: 'Real beams on the road, on walls and on other cars, with shadows, and the glare around lamps. Off: the simple headlights and lamps of the original game; easier on a slow computer.' },
   { id: 'paint', name: 'New car paint', off: { PAINT: '0' },                  // runtime/web/r_web.c game_state
     text: 'Metallic paint with clear coat and sun glints, real glass and rims. Off: the original look of the cars.' },
   { id: 'reflections', name: 'Live reflections', needs: 'paint', off: { CUBE: '0' },   // runtime/pu_cube.c

@@ -1018,6 +1018,7 @@ function lobbyLine(c, text) {
   ctlSend(c.rinfo, `notice ${text}`);
 }
 function chatCommand(c, text) {
+  if (!EVENTS.length) return false;         // no tournaments online: a line like any other
   const g = c.game, [cmd, arg] = text.split(/\s+/);
   const T = g.tournament;
   switch (cmd.toLowerCase()) {
@@ -1057,7 +1058,9 @@ function careerMode(g) {
   // the frontend sends the MODE record again when it comes back from a race, briefly with another value: a tournament
   // that has started (entrants fixed at its first race) stays
   if (g.raceMode !== RACE_MODE_CAREER) { if (g.tournament && !g.tournament.entrants.size) g.tournament = null; return; }
-  if (g.tournament || !EVENTS.length) return;
+  // a page from before 2026-12-25 still has the mode: a race with bots, and it says so
+  if (!EVENTS.length) { gameChat(g, 'There are no career tournaments online any more: this is a quick race with bots'); return; }
+  if (g.tournament) return;
   const want = /#(\d+)/.exec(g.name || '');
   const def = (want && EVENTS.find(t => t.id === +want[1])) || EVENTS[0];
   g.tournament = createTournament(def, log);

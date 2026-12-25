@@ -509,6 +509,7 @@ void sub_00449b70(CPU *restrict c){
     static int keep = -1; if (keep < 0){ const char *e = getenv("NIGHT4_FLAG"); keep = e && *e == '1'; }
     if (keep || !lm_endurance_pending()) return;
     MR16(0x00628A28u) = 0;
+    MR32(0x0061BD4Cu) = 0;   /* its headlight layer's colour (00452680 sets it on night tracks only): one from an earlier race would light a stale place */
     static char said[64];
     if (strcmp(said, g_crp)){ snprintf(said, sizeof said, "%s", g_crp); fprintf(stderr, "[night] %s: NIGHT4 the game's night flag stays 0 (24 hours)\n", g_crp); }
 }

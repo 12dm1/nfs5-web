@@ -504,10 +504,13 @@ static void host_mode(CPU *c){
             if (r >= 0) set_index(c, t, r);
         }
     }
-    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 2 career, 3 hot pursuit */
+    const char *m = getenv("NETTEST_MODE");             /* the MODE combo: 0 PvP, 1 PvE, 3 hot pursuit, 4 24 hours (2, the career, is not offered) */
     if (!m) return;
     uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL);
-    if (pm){ set_index(c, pm, atoi(m)); LOG("race mode %s", m); }
+    int pu_race_mode_row(int);
+    const int row = pu_race_mode_row(atoi(m));
+    if (row < 0) LOG("race mode %s is not offered", m);
+    else if (pm){ set_index(c, pm, row); LOG("race mode %s", m); }
 }
 
 /* ---- CARS2 test: NETTEST=quickrace [NETTEST_OPP=15] [NETTEST_DIFF=0..2] [NETTEST_PROFILE=name]: a single-player Quick Race
@@ -620,7 +623,8 @@ static void fe_tick(CPU *c){
          * the whole one, LM2) */
         { static int back; const char *e = getenv("NETTEST_MODE_BACK");
           if (phase == 1 && !back && e && *e && t - since > 2.0){ back = 1;
-              uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL); if (pm){ set_index(c, pm, atoi(e)); LOG("race mode back to %s", e); } } }
+              uint32_t pm = accessor(c, "Comms.Positional", RTTI_LOCAL); int pu_race_mode_row(int); const int row = pu_race_mode_row(atoi(e));
+              if (pm && row >= 0){ set_index(c, pm, row); LOG("race mode back to %s", e); } } }
         /* NETTEST_LOCMP=1: the creator opens its track screen (locationMP.lay) and stays there (shots; LM2's race time) */
         if (phase == 1 && t - since > 3.0 && getenv("NETTEST_LOCMP")){ navigate(c, fe, "locationMP", 0); phase = 9; }
         if (phase == 1 && t - since > 2.0){

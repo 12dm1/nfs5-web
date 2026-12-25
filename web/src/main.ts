@@ -21,10 +21,22 @@ import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
 declare const __BUILD__: string;
 
-const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean } | null;
+const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean; errors?: boolean } | null;
 const dev = devInfo?.dev === true;
 const q = dev ? new URLSearchParams(location.search) : new URLSearchParams();
 setGfxForTest(q.get('gfx'));
+
+// ERR1: automatic error reports to the server (no player action). At most 5 per page load; each carries the error,
+// the GPU adapter, the system, the graphics profile and how far the game got (frames drawn). No player name or account.
+const _err = { n: 0, adapter: '', frames: () => 0, stage: 'load' };
+function reportError(kind: string, msg: string) {
+  if (!devInfo?.errors || _err.n >= 5) return;
+  _err.n++;
+  const body = JSON.stringify({ v: 1, kind, msg: String(msg).slice(0, 400), adapter: _err.adapter, os: osName(), gfx: gfx(), size: `${screen.width}x${screen.height}`, stage: _err.stage, frames: _err.frames() });
+  void fetch('/error', { method: 'POST', body, keepalive: true }).catch(() => {});
+}
+window.addEventListener('error', e => reportError('exception', e.message + (e.filename ? ` at ${e.filename.replace(/.*\//, '')}:${e.lineno}` : '')));
+window.addEventListener('unhandledrejection', e => reportError('rejection', e.reason instanceof Error ? (e.reason.stack ?? e.reason.message).slice(0, 400) : String(e.reason).slice(0, 400)));
 // NOW1: the PLAY page's "playing now": an open game page says it is here once a minute (a random id per tab, nothing else)
 {
   const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
@@ -147,9 +159,11 @@ async function main() {
   void p.registered(HostKind.Lan).then(r => { g.lan = attachLan(p.memory, r.ptr, log, q.get('lan'), s => { log('[lan] ' + s); toast(s); }); });
   const shots = (q.get('shots') ?? '').split(',').filter(Boolean).map(Number);
   const r = await p.registered(HostKind.Gpu);
-  const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots, Number(q.get('gpuload')) || 0);
+  const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots, Number(q.get('gpuload')) || 0, env.HEADLIGHTS !== '0');   // the lamps' glare goes with the new headlights (mods.ts)
   g.stats = stats;
-  raceState(() => !!(stats.game.flags() & RACE));
+  _err.adapter = stats.adapter; _err.frames = () => stats.frames; _err.stage = 'menu';
+  stats.onDeviceLost = msg => reportError('gpu-lost', msg);
+  raceState(() => { const r = !!(stats.game.flags() & RACE); _err.stage = r ? 'race' : 'menu'; return r; });
   setStatus('');
   setInterval(() => {
     for (const [frame, px] of stats.shots) { stats.shots.delete(frame); void fetch('/test-shot/' + frame, { method: 'POST', body: px }); log(`[shot] frame ${frame}`); }
@@ -172,4 +186,4 @@ async function main() {
     last = stats.frames;
   }, 5000); }
 }
-main().catch(e => { const m = e instanceof Error ? (e.stack ?? e.message) : String(e); log('[page error] ' + m); setStatus('Error: ' + m); });
+main().catch(e => { const m = e instanceof Error ? (e.stack ?? e.message) : String(e); log('[page error] ' + m); reportError('page-error', m); setStatus('Error: ' + m); });

@@ -52,6 +52,22 @@ const MOD = arg('mod', path.join(ROOT, 'out/mod'));
 // FPS1: --perf-log <file>: the pages send one line per race about their machine (web/src/gpu/perf.ts RaceReport: frame rate, GPU name,
 // core count, picture size, track; no player, address or id), kept in this file. Without it nothing is asked for and /perf is not there
 const PERF_LOG = arg('perf-log', '');
+// ERR1: --error-log <file>: the page sends uncaught exceptions, unhandled rejections and GPU device-lost events here automatically (no
+// player action needed). Each line: timestamp, error kind, message, adapter, system, gfx profile, stage. No player name or account.
+const ERROR_LOG = arg('error-log', '');
+let errorBytes = 0; try { if (ERROR_LOG) errorBytes = fs.statSync(ERROR_LOG).size; } catch { /* new */ }
+const ERROR_KEYS = { kind: 's', msg: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n' };
+function errorLine(text) {
+  let j; try { j = JSON.parse(text); } catch { return null; }
+  if (!j || j.v !== 1) return null;
+  const o = { t: new Date().toISOString().slice(0, 19) };
+  for (const [k, t] of Object.entries(ERROR_KEYS)) {
+    const v = j[k];
+    if (t === 'n' && Number.isFinite(v)) o[k] = v;
+    else if (t === 's' && typeof v === 'string') o[k] = v.replace(/[^\w .,()\/:@+#<>=-]/g, '').slice(0, 200);
+  }
+  return JSON.stringify(o) + '\n';
+}
 let perfBytes = 0; try { if (PERF_LOG) perfBytes = fs.statSync(PERF_LOG).size; } catch { /* new */ }
 const PERF_KEYS = { track: 's', role: 's', cars: 'n', s: 'n', fps: 'n', low: 'n', thread: 'n', gpu: 'n', page: 'n', hz: 'n', size: 's', scale: 'n', short: 'b', cube: 's', steps: 'n',
                     adapter: 's', cores: 'n', mem: 'n', os: 's', gfx: 's', hours: 'b' };
@@ -213,13 +229,23 @@ function handle(req, res) {
     });
     return;
   }
+  if (ERROR_LOG && p === '/error' && req.method === 'POST') {
+    let b = '';
+    req.on('data', d => { if (b.length < 4096) b += d; });
+    req.on('end', () => {
+      const l = b.length < 4096 ? errorLine(b) : null;
+      if (l && errorBytes < 20e6) { errorBytes += l.length; fs.appendFile(ERROR_LOG, l, () => {}); }
+      res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end();
+    });
+    return;
+  }
   if (p === '/now.json') {
     nowInfo().then(v => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); },
                    () => { res.writeHead(500); res.end(); });
     return;
   }
   // whether this is a development server (the page takes its test parameters, env= save= seed= log= lan=, only from one)
-  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC, perf: !!PERF_LOG })); return; }
+  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC, perf: !!PERF_LOG, errors: !!ERROR_LOG })); return; }
   if (p === '/data-manifest') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); res.end(manifest()); return; }
   if (p.startsWith('/data/')) {
     const full = dataPath(p.slice(6));

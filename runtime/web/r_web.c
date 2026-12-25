@@ -188,14 +188,23 @@ static void paint_uniform(float *u){
  * dials'). The camera space is the one wheel_corners goes back from: world = cam + R x + U y + F depth. track: the whole camera block
  * (16..63), else the head part only (48..63, over the paint camera already there). */
 int pu_head_frame(float *o);
-static void head_fill(float *u, int track){
-    static float c[UNI]; static long frame = -1; static uint8_t key[0x30]; static int ok;
+/* MODS1, the new headlights off at night: the original game's (pu_paint.c pu_head_old, renderer.ts oldHead), on the track's draws only
+ * (g_oh_skip, from submit). The same block, with no beam in it: the forward 52..54 stays 0 and stands in 51, 55, 59 instead; the
+ * car's own place, not the axle, in 48..50. */
+int pu_head_old(float *o);
+static int g_oh_skip;
+static float g_hc[UNI]; static int g_hc_old;
+static int head_cam(void){
+    static long frame = -1; static uint8_t key[0x30]; static int ok;
+    float *const c = g_hc;
     const uint32_t engine = MR32(0x00628130u), view = engine ? MR32(engine + 0x10) : 0;
-    if (!view) return;
+    if (!view) return 0;
     if (frame != g_frames || memcmp(key, g_mem + view + 0xE8, sizeof key)){
         frame = g_frames; memcpy(key, g_mem + view + 0xE8, sizeof key); ok = 0;
         float h[16];
-        if (pu_head_frame(h)){
+        const int beams = pu_head_frame(h);
+        g_hc_old = !beams && pu_head_old(h);
+        if (beams || g_hc_old){
             memset(c, 0, sizeof c);
             paint_uniform(c);
             float R[3], U[3], F[3], cam[3];
@@ -207,7 +216,9 @@ static void head_fill(float *u, int track){
             CS(48, d); CS(52, h + 3); CS(56, h + 6); CS(60, h + 9);
             #undef CS
             /* the night: the game's flag (pu_head_frame); the left / right lamp on, high beams (car+D87) */
-            c[51] = h[13]; c[55] = h[14]; c[59] = h[15]; c[63] = h[12];
+            if (g_hc_old){ c[51] = c[52]; c[55] = c[53]; c[59] = c[54]; c[52] = c[53] = c[54] = 0.0f; }
+            else { c[51] = h[13]; c[55] = h[14]; c[59] = h[15]; }
+            c[63] = h[12];
             const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
             ok = dist < 60.0f && fabsf(c[28]) > 1e-6f && fabsf(c[34]) > 1e-6f;
             { static int lg = -1; if (lg < 0){ const char *e = getenv("HEADLOG"); lg = e && *e == '1'; }
@@ -216,8 +227,11 @@ static void head_fill(float *u, int track){
                           c[48], c[49], c[50], c[52], c[53], c[54], c[56], c[57], c[58], c[60], c[61], c[62], h[12]); } }
         }
     }
-    if (!ok) return;
-    if (track) memcpy(u + 16, c + 16, (UNI - 16) * sizeof(float)); else memcpy(u + 48, c + 48, 16 * sizeof(float));
+    return ok;
+}
+static void head_fill(float *u, int track){
+    if (!head_cam() || (g_hc_old && (!track || g_oh_skip))) return;
+    if (track) memcpy(u + 16, g_hc + 16, (UNI - 16) * sizeof(float)); else memcpy(u + 48, g_hc + 48, 16 * sizeof(float));
 }
 /* HEAD2: the other cars as boxes in the player's car frame (right, up, forward from the front axle), once a frame: the beams' shadows
  * (renderer.ts headShadow). C_HEADBOX: count, 3 floats, then 16 boxes of 12 floats (pu_paint.c pu_head_boxes). */
@@ -468,26 +482,17 @@ static void wheel_corners(DV *v, int n){
                   g_wheel_percar[3], g_wheel_percar[4], g_wheel_percar[5], g_wheel_percar[6], g_wheel_percar[7]);
           memset(g_wheel_kinds, 0, sizeof g_wheel_kinds); memset(g_wheel_percar, 0, sizeof g_wheel_percar); } }
 }
-/* NIGHT2: the car whose box holds every corner of a draw (back in the world through the paint camera, as wheel_corners: the
+/* NIGHT2: the car whose box holds every corner of a draw (back in the world through the paint camera u, as wheel_corners: the
  * car's drawn frame, 1.5 m to each side, 1.5 m down and 1.6 up, 3 m ahead and behind; of two such cars the one nearer the
- * corners' middle), its light; NULL for any other draw */
-int pu_night_cars(float *out, int max, int light) __attribute__((weak));
-static const float *night_car_of(const DV *v, int n){
-    static float cars[CARS_MAX * 16];
-    static int nc;
-    static long frame = -1;
-    if (!pu_night_cars || n <= 0) return NULL;
-    if (frame != g_frames){ frame = g_frames; nc = pu_night_cars(cars, CARS_MAX, 1); }
-    if (!nc || pu_night_cars(cars, nc, 0) != nc) return NULL;
-    float u[UNI]; memset(u, 0, sizeof u);
-    paint_uniform(u);
+ * corners' middle): its number in cars (16 floats each: place, rows); -1 for any other draw */
+static int car_box_of(const DV *v, int n, const float *u, const float *cars, int nc){
     const uint32_t engine = MR32(0x00628130u), view = engine ? MR32(engine + 0x10) : 0;
-    if (!view || fabsf(u[28]) < 1e-6f || fabsf(u[29]) < 1e-6f || fabsf(u[34]) < 1e-6f || fabsf(u[35]) < 1e-6f) return NULL;
+    if (!view || fabsf(u[28]) < 1e-6f || fabsf(u[29]) < 1e-6f || fabsf(u[34]) < 1e-6f || fabsf(u[35]) < 1e-6f) return -1;
     float cam[3]; memcpy(cam, g_mem + view + 0x10C, 12);
     uint32_t in = 0xFFFFFFFFu;
     float mid[3] = { 0, 0, 0 };
     for (int i = 0; i < n && in; i++){
-        if (!(v[i].w > 1e-6f)) return NULL;
+        if (!(v[i].w > 1e-6f)) return -1;
         const float depth = 1.0f / v[i].w;
         const float su = (v[i].x - u[32]) / u[34], sv = (v[i].y - u[33]) / u[35];
         const float rx = (su - u[30]) / u[28] * depth, ry = -(sv - u[31]) / u[29] * depth;
@@ -502,7 +507,7 @@ static const float *night_car_of(const DV *v, int n){
         }
         in &= here;
     }
-    if (!in) return NULL;
+    if (!in) return -1;
     int best = -1; float bd = 3.4e38f;
     for (int c = 0; c < nc; c++){
         if (!(in >> c & 1u)) continue;
@@ -510,12 +515,38 @@ static const float *night_car_of(const DV *v, int n){
         const float dx = mid[0] / n - k[0], dy = mid[1] / n - k[1], dz = mid[2] / n - k[2], d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < bd){ bd = d2; best = c; }
     }
-    return cars + 16 * best + 12;
+    return best;
+}
+/* NIGHT2: that car's light; NULL for a draw that is no car's */
+int pu_night_cars(float *out, int max, int light) __attribute__((weak));
+static const float *night_car_of(const DV *v, int n){
+    static float cars[CARS_MAX * 16];
+    static int nc;
+    static long frame = -1;
+    if (!pu_night_cars || n <= 0) return NULL;
+    if (frame != g_frames){ frame = g_frames; nc = pu_night_cars(cars, CARS_MAX, 1); }
+    if (!nc || pu_night_cars(cars, nc, 0) != nc) return NULL;
+    float u[UNI]; memset(u, 0, sizeof u);
+    paint_uniform(u);
+    const int c = car_box_of(v, n, u, cars, nc);
+    return c < 0 ? NULL : cars + 16 * c + 12;
+}
+/* MODS1: the original headlights (head_cam) are not for the sky, the HUD and, as in the game, the cars (their pages that are no
+ * paint: wheels, cabins; everything with the new paint off too) */
+int pu_head_cars(float *out, int max);
+static int old_head_skip(const DV *v, int n, const DrawState *d){
+    static float cars[CARS_MAX * 16]; static int nc; static long frame = -1;
+    static int off = -1; if (off < 0){ const char *e = getenv("HEADLIGHTS"); off = e && *e == '0'; }
+    if (!off || !g_race || g_cap || d->paint || d->blend || d->topo || !head_cam() || !g_hc_old) return 0;
+    if (g_hud_w0 || d->zcmp == 7 || g_nt_car) return 1;
+    if (frame != g_frames){ frame = g_frames; nc = pu_head_cars(cars, CARS_MAX); }
+    return nc && car_box_of(v, n, g_hc, cars, nc) >= 0;
 }
 static void submit(const DV *v, int n, const DrawState *d){
     if (n <= 0) return;
     if (g_nvtx + (uint32_t)n * VSIZE > VTX_BYTES){ seg_publish(0); }
     g_nt_car = g_nt_k > 0.0f && g_race && !g_cap && !g_hud_w0 ? night_car_of(v, n) : NULL;   /* NIGHT2 */
+    g_oh_skip = old_head_skip(v, n, d);
     { static int lg = -1; static long cnt[3], last; if (lg < 0){ const char *e = getenv("NIGHTCAR_LOG"); lg = e && *e && *e != '0'; }
       if (lg && g_nt_k > 0.0f && g_race){ cnt[g_nt_car ? d->paint ? 0 : 1 : 2]++;
           if (g_frames - last >= 120){ last = g_frames; fprintf(stderr, "[night] renderer frame %ld: car draws %ld on car pages, %ld others; %ld other draws\n", g_frames, cnt[0], cnt[1], cnt[2]); memset(cnt, 0, sizeof cnt); } } }

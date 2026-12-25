@@ -142,7 +142,8 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     personaFor(key, typed) { const d = decided.get(key); return d && d.typed === typed ? d.name : cleanName(typed); },
     carFile: dataDir ? path.join(dataDir, 'FEData', 'Data', 'nfs5.car') : '',
     carsJson: carsJson || '',
-    trnFile: dataDir ? path.join(dataDir, 'FEData', 'Data', 'nfs5.trn') : '',
+    // the career tournaments left the online modes (user 2026-12-25); their code stays for the tests and for a co-op career
+    trnFile: dataDir && process.env.NFS5_ONLINE_CAREER === '1' ? path.join(dataDir, 'FEData', 'Data', 'nfs5.trn') : '',
     ctlSend(rinfo, text) {
       const t = rinfo && rinfo.tab;
       if (!t || !t.open) return;

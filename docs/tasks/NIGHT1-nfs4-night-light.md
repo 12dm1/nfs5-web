@@ -203,7 +203,8 @@ Log: `[night] window maps: 17 (0 walls uploaded already)`, `[night] germany.crp:
 ## Not reproduced
 
 - The game's own night flag / headlight vertex layer (`00449B70`, `00453110`): a day CRP has no LayerVertexLight render
-  mode; the web headlights (HEAD1/HEAD2) light the road instead.
+  mode; the web headlights (HEAD1/HEAD2) light the road instead, or with them off the same light per vertex in the renderer
+  (MODS1, `docs/tasks/MODS1-mods-window.md`).
 - Night-only polygons as geometry: the windows are painted on the walls (NIGHT3, no parallax of the half metre deep
   plane); Gt3's light beams are not drawn. `--windows` (prototype, CRP + FSH rebuilt with the planes) stays a scratch tool.
 

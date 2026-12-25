@@ -53,13 +53,26 @@ the lobby (server list again) it goes `GOBACK` to the main menu. The persona sho
 
 ### Race modes and bots (PC mod N1 / NET1 ports)
 
-- MODE combo (setup record 0x14) = 0 Quick race, 1 Quick race + bots, 2 Career tournament, 3 Hot pursuit (PUR-W,
+- MODE combo (setup record 0x14) = 0 Quick race, 1 Quick race + bots, 2 Career tournament (not offered since 2026-12-25), 3 Hot pursuit (PUR-W,
   docs/tasks/PUR-W-web-pursuit.md): row table at 006C1F40
   (texts by the 004E06D0 override), 20 reads of COMMSPOSITIONAL moved to 00657404 and the car-state send gate
   (`patches/exe_v35.txt`, from `race_modes.cpp`).
 - `runtime/pu_net.c`: the driver (the lowest slot still in the race, HPNET1; before: the game's creator) sends the car state (BE)
   of every car nobody feeds (the server's bots, driven by its AI); the receive side uses the full car array (0048F665); the car the server announced for a bot slot
   is kept over the network race build (004B4B80 records, 0048D6A0 at 004B5051).
+
+### Career tournaments: not offered online any more (2026-12-25)
+
+User 2026-12-25: the mode is unfinished (the career is much more than a list of races) and leaves the online modes; the
+career is to get a co-op of its own (`docs/research/COOP1-career-coop.md`).
+
+- `runtime/pu_ext.c` `pu_race_mode_rows` (hook 0050BB13, `gen.sh` HOOKS): the MODE combo has four rows, quick race, quick
+  race + bots, hot pursuit, 24 hours. The values stay as they were (0, 1, 3, 4; 2 = career): the accessor's own "row ->
+  value" callback (+20, asked by 004BC3D0 when the setup record is written) translates. The texts by value (the joiner's
+  page, the games list) still know all five.
+- Server: `vnet.mjs` hands `nfs5.trn` over only with `NFS5_ONLINE_CAREER=1`. Without it mode 2 (a page from before) is a
+  quick race with bots and the room is told so; `/events`, `/event`, `/table` are ordinary chat lines.
+- The code below stays for the tests (`lobby_test.mjs`, `tour_test.mjs`) and for the co-op.
 
 ### Career tournaments (stage 1, server-owned)
 

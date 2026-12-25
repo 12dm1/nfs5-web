@@ -32,6 +32,18 @@ struct VI { @location(0) pos: vec4f, @location(1) uv: vec2f, @location(2) color:
 struct VO { @builtin(position) pos: vec4f, @location(0) uvq: vec3f, @location(1) color: vec4f, @interpolate(flat) @location(2) rect: vec4f,
   @location(3) aux: vec4f, @location(4) nrm: vec4f, @interpolate(linear) @location(5) ray: vec3f };
 fn finite(x: f32) -> bool { return x == x && abs(x) < 1e30; }
+// MODS1: the original game's headlights, with the new ones off (runtime/web/r_web.c head_cam: hf.xyz 0; the player's car at hp.xyz, its
+// right hr, up hu, forward in hp.w hf.w hr.w; the night hu.w). As the game's night tracks do it (00452910): a grey light of up to a half
+// added to each vertex's colour by its place in a picture seen from above, 99 m ahead and 17 m to each side (Render/night.psh; here a
+// formula that fits it to 4 %), less with the height over or under the car.
+fn oldHead(P: vec3f) -> f32 {
+  let d = P - u.hp.xyz;
+  let x = abs(dot(d, u.hr.xyz)); let y = abs(dot(d, u.hu.xyz)); let z = dot(d, vec3f(u.hp.w, u.hf.w, u.hr.w));
+  let e = (z - 47.2) / 13.8;
+  let m = min(min(0.09 * z - 0.03, 0.036 * (99.8 - z)), (18.4 - e * e - x) / 9.1);
+  return max(clamp(m, 0.0, 1.0) - 0.125 * y, 0.0) * 0.5 * u.hu.w;
+}
+fn oldHeadOn() -> bool { return u.hu.w > 0.0 && dot(u.hf.xyz, u.hf.xyz) < 0.5; }
 @vertex fn vs(i: VI) -> VO {
   var o: VO;
   let ndc = vec2f(i.pos.x / u.screen.x * 2.0 - 1.0, 1.0 - i.pos.y / u.screen.y * 2.0);
@@ -51,6 +63,7 @@ fn finite(x: f32) -> bool { return x == x && abs(x) < 1e30; }
   let su = (i.pos.x - u.vp.x) / select(1.0, u.vp.z, abs(u.vp.z) > 1e-6);
   let sv = (i.pos.y - u.vp.y) / select(1.0, u.vp.w, abs(u.vp.w) > 1e-6);
   o.ray = vec3f((su - u.proj.z) / select(1.0, u.proj.x, abs(u.proj.x) > 1e-6), -(sv - u.proj.w) / select(1.0, u.proj.y, abs(u.proj.y) > 1e-6), -1.0);
+  if (oldHeadOn()) { o.nrm = vec4f(select(oldHead(o.ray / q) * q, 0.0, q == 1.0), 0.0, 0.0, 0.0); }      // the track has no normals here
   return o;
 }
 // LM1 day/night (runtime/pu_lemans.c -> r_web.c r_daylight): x1.xyz = the light of the hour on this draw (world or sky), x1.w = on
@@ -107,6 +120,7 @@ fn shade_(i: VO, cov: bool) -> vec4f {
   var r = t * i.color;
   r = vec4f(r.rgb * dayl(), r.a);
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { r = vec4f(r.rgb + t.rgb * headlight(i), r.a); }
+  else if (oldHeadOn()) { r = vec4f(min(r.rgb + t.rgb * i.nrm.x / i.uvq.z, max(r.rgb, t.rgb)), r.a); }      // the vertex colour stops at white
   // NIGHT3: a converted NFS4 track's lit windows (runtime/web/r_web.c night windows): the wall's window map in paintTx (the lit
   // window's colour, alpha on the panes) over the lit wall by the night x0.y, x the gain x0.z; emissive, the fog below dims it
   if (u.x0.y > 0.0) { let w = textureSampleBias(paintTx, sm, uv, u.lodBias); r = vec4f(mix(r.rgb, w.rgb * u.x0.z, w.a * u.x0.y), r.a); }
@@ -623,7 +637,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 // LAMP1: light bloom. Every draw also writes a second target whose blend keeps only the additive draws (lamp and street
 // light glows, head/brake lights, flares: the game's own light sprites), opaque draws clear it (no halo through a wall),
 // alpha-blended ones dim it. At a present that target goes to a quarter-size chain: downsample, 9-tap blur both ways,
-// a wide horizontal streak (lens), then the composite adds both to the frame. ?bloom=0 off (gfx low: off), ?bloom=<k>.
+// a wide horizontal streak (lens), then the composite adds both to the frame. ?bloom=0 off (off too with gfx low and with
+// the "New headlights" mod off: no glow target, no passes), ?bloom=<k>.
 const BLOOM_WGSL = /* wgsl */`
 @group(0) @binding(0) var tx: texture_2d<f32>;
 @group(0) @binding(1) var sm: sampler;
@@ -717,9 +732,9 @@ function fitTarget(lw: number, lh: number, scale: number): [number, number] {
   return [Math.max(2, Math.round(h * aspect / 2) * 2), h];
 }
 
-export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; shotVideo: boolean; }
+export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; shotVideo: boolean; onDeviceLost: ((msg: string) => void) | null; }
 
-export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = [], gpuLoad = 0) {
+export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = [], gpuLoad = 0, glare = true) {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU');
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('no WebGPU adapter');
@@ -727,7 +742,8 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   const info = (adapter as unknown as { info?: { vendor?: string; architecture?: string; description?: string } }).info;
   log(`[gpu] WebGPU adapter: ${info?.vendor ?? '?'} ${info?.architecture ?? ''} ${info?.description ?? ''}`);
   device.addEventListener('uncapturederror', e => log('[gpu] error: ' + (e as GPUUncapturedErrorEvent).error.message));
-  device.lost.then(i => log('[gpu] device lost: ' + i.message));
+  let onDeviceLost: ((msg: string) => void) | null = null;
+  device.lost.then(i => { log('[gpu] device lost: ' + i.message); onDeviceLost?.(i.message); });
   const queue = device.queue;
   const timer = device.features.has('timestamp-query') ? new GpuTimer(device) : null;
   const ctx = canvas.getContext('webgpu')!;
@@ -741,7 +757,7 @@ export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, ca
   const msaaParam = Number(new URLSearchParams(location.search).get('msaa') ?? gfxSamples());
   const SAMPLES = msaaParam === 1 ? 1 : 4;
   const bloomParam = new URLSearchParams(location.search).get('bloom');
-  const BLOOM = bloomParam === null ? gfxSamples() > 1 : Number(bloomParam) > 0;
+  const BLOOM = bloomParam === null ? glare && gfxSamples() > 1 : Number(bloomParam) > 0;       // glare: MODS1, off with the new headlights
   loadTune();
   if (new URLSearchParams(location.search).get('tune') === '1') mountTunePanel();
   const makeTargets = () => {
@@ -1022,7 +1038,9 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     gaps: new Uint32Array(200), jsAll: 0, setScale: s => { scale = s; refit = true; },
     game: { display: us => { ring[39] = us; }, flags: () => Atomics.load(ring, 34), frames: () => ring[32], workUs: () => ring[33],
             track: () => { let t = ''; for (let i = 0; i < 16; i++) { const c = ring[35 + (i >> 2)] >> (i & 3) * 8 & 255; if (!c) break; t += String.fromCharCode(c); } return t.replace(/[^\w-]/g, ''); } },
-    adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, shotVideo: new URLSearchParams(location.search).has('shotvideo') };
+    adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, shotVideo: new URLSearchParams(location.search).has('shotvideo'),
+    onDeviceLost: null };
+  onDeviceLost = msg => stats.onDeviceLost?.(msg);
   const shotSet = new Set(wantShots);
   let lw = 640, lh = 480;
   // the element takes the shape of the game's mode; the canvas behind it keeps its size, so a 4:3 menu fills the wide canvas and

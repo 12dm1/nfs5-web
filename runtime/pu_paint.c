@@ -411,14 +411,19 @@ int pu_wheel_cars(float *out, float *spins, int max){
 /* HEAD1: the player's car for the renderer's headlight beams (r_web.c head_uniform): the front axle's middle (the hubs of wheel blocks
  * 0 and 1), forward (+37C), up (+370), right = up x forward, all world; o[12] the night (1 / 0), o[13..15] left / right lamp, high
  * beams (car+D87). 0 in the menus or with no car.
- * HEADLIGHTS=0 off. */
-int pu_head_frame(float *o){
-    static int on = -1; if (on < 0){ const char *e = getenv("HEADLIGHTS"); on = !(e && *e == '0'); }
-    if (!on || MR32(0x0065B928u)) return 0;
+ * HEADLIGHTS=0 off (then pu_head_old). */
+static int head_on(void){ static int on = -1; if (on < 0){ const char *e = getenv("HEADLIGHTS"); on = !(e && *e == '0'); } return on; }
+/* the player's car in a race; 0 in the menus or with no car */
+static uint32_t head_car(void){
     const uint32_t n = MR32(CARS_N_RACERS), me = MR32(0x0065741Cu);
-    if (!n || me >= n || me >= CARS_MAX) return 0;
+    if (MR32(0x0065B928u) || !n || me >= n || me >= CARS_MAX) return 0;
     const uint32_t car = MR32(CARS_L_RACER + 4u * me);
-    if (!head_ptr(car)) return 0;
+    return head_ptr(car) ? car : 0;
+}
+static uint32_t head_lamps(uint32_t car);
+int pu_head_frame(float *o){
+    const uint32_t car = head_on() ? head_car() : 0;
+    if (!car) return 0;
     float fr[3], re[3], f[3], up[3], dp[3], dr[9];
     axle_local(car, fr, re);
     memcpy(dp, g_mem + car + 0x330, 12); memcpy(dr, g_mem + car + 0x364, 36);   /* the body as this frame draws it */
@@ -434,15 +439,8 @@ int pu_head_frame(float *o){
     if (lg){ static int k; if (++k % 600 == 0) fprintf(stderr, "[head] night %d axle %.1f %.1f %.1f right %.2f %.2f %.2f\n",
                                                      (int)dark, o[0], o[1], o[2], o[6], o[7], o[8]); }
     o[12] = dark;
-    /* the car's lamps as the game draws their glows: the car's R3DCar (car+74C) keeps one byte per lamp at [+2D4] (levels at [+2D8]),
-     * set each frame by the lamp updater 00439360 from car+D87 and the damage; 0043D800 draws a lamp record's glow when its lamp's byte
-     * is set: the headlight record with lamp 0 (the car's left), its mirrored copy with lamp 1 (the right). A broken headlight's byte
-     * goes to 0 with its glow (front-left crushed: lamp 0 off, lamp 1 on). High beams: car+D87 bit 2 (action 15).
-     * DMGPANEL=<i> (test): damage panel i (car+4E4 + 4 i; 0 front-left, 1 front, 2 front-right) at 100. */
-    { static int tp = -2; if (tp == -2){ const char *e = getenv("DMGPANEL"); tp = e ? atoi(e) : -1; }
-      if (tp >= 0 && tp < 9 && MR32(0x00606AC4u) > 200){ const float full = 100.0f; memcpy(g_mem + car + 0x4E4 + 4 * tp, &full, 4); } }
-    const uint32_t r3d = MR32(car + 0x74Cu), lb = head_ptr(r3d) ? MR32(r3d + 0x2D4u) : 0;
-    if (!head_ptr(lb)) return 0;
+    const uint32_t lb = head_lamps(car);
+    if (!lb) return 0;
     o[13] = g_mem[lb] ? 1.0f : 0.0f; o[14] = g_mem[lb + 1] ? 1.0f : 0.0f;
     o[15] = (g_mem[car + 0xD87u] & 4) ? 1.0f : 0.0f;
     if (lg){ static int kp, last = -1; const int now = g_mem[lb] | g_mem[lb + 1] << 1 | g_mem[car + 0xD87u] << 2;
@@ -455,6 +453,46 @@ int pu_head_frame(float *o){
         for (int v = 0; v < 3; v++) if (MR32(vt[v]) == 0x00453110u || MR32(vt[v]) == 0x004535C0u) MR32(vt[v]) = 0x0044A0A0u; } }
     for (int k = 0; k < 16; k++) if (!(o[k] == o[k]) || fabsf(o[k]) > 1e6f) return 0;
     return 1;
+}
+
+/* the car's lamps as the game draws their glows: the car's R3DCar (car+74C) keeps one byte per lamp at [+2D4] (levels at [+2D8]),
+ * set each frame by the lamp updater 00439360 from car+D87 and the damage; 0043D800 draws a lamp record's glow when its lamp's byte
+ * is set: the headlight record with lamp 0 (the car's left), its mirrored copy with lamp 1 (the right). A broken headlight's byte
+ * goes to 0 with its glow (front-left crushed: lamp 0 off, lamp 1 on). High beams: car+D87 bit 2 (action 15). The bytes' address, 0 none.
+ * DMGPANEL=<i> (test): damage panel i (car+4E4 + 4 i; 0 front-left, 1 front, 2 front-right) at 100. */
+static uint32_t head_lamps(uint32_t car){
+    { static int tp = -2; if (tp == -2){ const char *e = getenv("DMGPANEL"); tp = e ? atoi(e) : -1; }
+      if (tp >= 0 && tp < 9 && MR32(0x00606AC4u) > 200){ const float full = 100.0f; memcpy(g_mem + car + 0x4E4 + 4 * tp, &full, 4); } }
+    const uint32_t r3d = MR32(car + 0x74Cu), lb = head_ptr(r3d) ? MR32(r3d + 0x2D4u) : 0;
+    return head_ptr(lb) ? lb : 0;
+}
+
+/* MODS1: "New headlights" off (HEADLIGHTS=0) in the night of a "24 hours" race: the original game's headlights. The game's own are a
+ * vertex layer of the tracks built as night tracks (00453110; 00452910 is its light); the converted tracks have no such layer, and
+ * Monte Carlo's stands still there (pu_night.c sub_00449b70). So the renderer lights its vertices the same way (r_web.c head_cam,
+ * renderer.ts oldHead). The player's car for it: o[0..2] its drawn place (+330, that light's origin), o[3..11] forward, right, up,
+ * o[12] the night. As in the game: the whole light while either headlight works, no high beams, and the player's car only (the other
+ * cars' lamps are their glows). 0: by day, on the game's own night tracks, with the lamps off. */
+int pu_head_old(float *o){
+    extern float lm_night(void);
+    const float dark = head_on() || MR32(0x00628A28u) ? 0.0f : lm_night();
+    const uint32_t car = dark > 0.0f ? head_car() : 0, lb = car ? head_lamps(car) : 0;
+    if (!lb || !(g_mem[lb] | g_mem[lb + 1])) return 0;
+    memcpy(o, g_mem + car + 0x330, 12); memcpy(o + 3, g_mem + car + 0x37C, 12); memcpy(o + 6, g_mem + car + 0x364, 24);
+    o[12] = dark;
+    for (int k = 0; k < 13; k++) if (!(o[k] == o[k]) || fabsf(o[k]) > 1e6f) return 0;
+    return 1;
+}
+
+/* every car for r_web.c old_head_skip: 16 floats each = the drawn place (3), the drawn rows +364/+370/+37C (9), 4 free. Count. */
+int pu_head_cars(float *out, int max){
+    int n = (int)MR32(CARS_N_CARS), k = 0; if (n > CARS_MAX) n = CARS_MAX;
+    for (int i = 0; i < n && k < max; i++){
+        const uint32_t car = MR32(CARS_L_CARS + 4u * (uint32_t)i);
+        if (!head_ptr(car)) continue;
+        memcpy(out + 16 * k, g_mem + car + 0x330, 12); memcpy(out + 16 * k + 3, g_mem + car + 0x364, 36); k++;
+    }
+    return k;
 }
 
 /* HEAD2: the other cars as boxes for the beams' shadows (r_web.c head_boxes, renderer.ts headShadow), in the player's car frame of
@@ -874,6 +912,8 @@ void sub_00444130(CPU *restrict c){ sub_00444130_orig(c); }
 void sub_00446530(CPU *restrict c){ sub_00446530_orig(c); }
 int pu_wheel_cars(float *out, float *spins, int max){ (void)out; (void)spins; (void)max; return 0; }
 int pu_head_frame(float *o){ (void)o; return 0; }
+int pu_head_old(float *o){ (void)o; return 0; }
+int pu_head_cars(float *o, int max){ (void)o; (void)max; return 0; }
 int pu_head_boxes(float *o, int max){ (void)o; (void)max; return 0; }
 int pu_bot_lamps(float *o, int max){ (void)o; (void)max; return 0; }
 uint32_t pu_lamp_col_me(void){ return 0; }

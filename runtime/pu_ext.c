@@ -54,13 +54,44 @@ static void names_load(void){
 }
 /* 004E06D0, GetString(id), cdecl */
 /* ON1 race modes: the create-game screen's MODE combo (patches/exe_v35.txt points its row table here); the value is
- * setup record 0x14, web/online/netgather.mjs RACE_MODES */
+ * setup record 0x14, web/online/netgather.mjs RACE_MODES. The career tournament is not offered online any more (user
+ * 2026-12-25: the career is to get a co-op of its own): the combo has the rows below (pu_race_mode_rows), the table with
+ * all the modes stays for the texts by value (the joiner's page, the games list). */
 #define RACE_MODE_TABLE 0x006C1F40u
+#define RACE_MODE_ROWS  0x006C1F60u   /* the combo's own rows: string ids, 0 */
+#define RACE_MODE_VALUE 0x004BB6D8u   /* the combo's "row -> value" callback (padding after 004BB680): race_mode_value */
 #define RACE_MODE_ID    900001u
 #define RACE_MODES      5
 static const char *const k_race_modes[RACE_MODES] = { "Quick race", "Quick race + bots", "Career tournament", "Hot pursuit",
                                                       "24 hours" };   /* 3: PUR-W, 4: LM2 (runtime/pu_lemans.c) */
 static uint32_t g_race_mode_text[RACE_MODES];
+static const uint8_t k_race_mode_row[] = { 0, 1, 3, 4 };      /* the combo's rows: the mode of each */
+#define RACE_MODE_NROWS ((uint32_t)sizeof k_race_mode_row)
+static int g_race_mode_rows;             /* the combo has our rows */
+/* the row of a mode in the combo (tests: NETTEST_MODE), -1 not offered */
+int pu_race_mode_row(int mode){
+    if (!g_race_mode_rows) return mode;  /* gen/ from before the hook 0050BB13: a row for each mode */
+    for (uint32_t i = 0; i < RACE_MODE_NROWS; i++) if (k_race_mode_row[i] == mode) return (int)i;
+    return -1;
+}
+/* bool cb(accessor, int *value), cdecl: 004BC3D0 (the accessor's change goes into the setup records) asks it, if there is
+ * one (+20), for the value to write in place of the row (+18) */
+static void race_mode_value(CPU *restrict c){
+    const uint32_t acc = MR32(c->esp + 4), out = MR32(c->esp + 8), row = MR32(acc + 0x18u);
+    MR32(out) = k_race_mode_row[row < RACE_MODE_NROWS ? row : 0];
+    c->eax = 1;
+    POP32(c->eip);
+}
+/* hook 0050BB13: eax = the accessor Comms.Positional just made (+14 rows, +24 / +28 the rows' string ids, +20 callback) */
+void pu_race_mode_rows(uint32_t acc){
+    if (!acc) return;
+    if (!g_race_mode_rows){ g_race_mode_rows = 1; void dispatch_patch(uint32_t, void (*)(CPU *)); dispatch_patch(RACE_MODE_VALUE, race_mode_value); }
+    for (uint32_t i = 0; i < RACE_MODE_NROWS; i++) MR32(RACE_MODE_ROWS + 4u * i) = RACE_MODE_ID + k_race_mode_row[i];
+    MR32(RACE_MODE_ROWS + 4u * RACE_MODE_NROWS) = 0;
+    MR32(acc + 0x24u) = MR32(acc + 0x28u) = RACE_MODE_ROWS;
+    MR32(acc + 0x14u) = RACE_MODE_NROWS;
+    MR32(acc + 0x20u) = RACE_MODE_VALUE;
+}
 void sub_004e06d0(CPU *restrict c){
     if (g_nnames < 0) names_load();
     if (!g_race_mode_text[0]){
@@ -86,7 +117,7 @@ void sub_004e06d0(CPU *restrict c){
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
     /* ON1: MULTIPLAYER is the Online button now (nettest.c online_auto); its title on the lobby and the help line */
     { static uint32_t t_online, t_help;
-      if (!t_online){ static const char a[] = "online", b[] = "Race other players online: quick races, with or without bots, and career tournaments";
+      if (!t_online){ static const char a[] = "online", b[] = "Race other players online: quick races, with or without bots, hot pursuit and 24 hours";
           t_online = gheap_alloc(1, sizeof a, 1); memcpy(g_mem + t_online, a, sizeof a);
           t_help = gheap_alloc(1, sizeof b, 1); memcpy(g_mem + t_help, b, sizeof b); }
       if (id == 12403u || id == 16305u || id == 15404u){ c->eax = t_online; POP32(c->eip); return; }
