@@ -8,6 +8,7 @@ const entries = {
   'host/game-worker': 'src/host/game-worker.ts',
   'host/io-worker': 'src/host/io-worker.ts',
   'host/ticker': 'src/host/ticker.ts',
+  'host/clock': 'src/host/clock.ts',
   'audio/worklet': 'src/audio/worklet.ts',
 };
 for (const [k, v] of Object.entries(entries)) if (!fs.existsSync(v)) delete entries[k];

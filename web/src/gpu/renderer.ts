@@ -967,6 +967,10 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   const blitPipe = (format: GPUTextureFormat) => device.createRenderPipeline({ layout: blitPipeLayout,
     vertex: { module: blitModule, entryPoint: 'vs' }, fragment: { module: blitModule, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } });
   const genPipe = blitPipe('rgba8unorm'), presentPipe = blitPipe(canvasFormat), cubeMipPipe = blitPipe(CUBE_FORMAT);
+  // The reflection cube's mip chain is drawn anew every frame (6 faces x 8 mips). Its bind groups are made once: Firefox (D3D12) holds about
+  // 64 KB for each until its garbage collector runs, 48 new ones a frame filled the graphics memory in minutes ("Out of memory", device lost).
+  const cubeMipGroups: (GPUBindGroup | undefined)[] = [];
+  const cubeMipGroup = (f: number, m: number) => cubeMipGroups[f * CUBE_MIPS + m] ??= device.createBindGroup({ layout: blitLayout, entries: [{ binding: 0, resource: cubeViews[f][m] }, { binding: 1, resource: genSampler }] });
   const makePresentGroup = () => device.createBindGroup({ layout: blitLayout, entries: [{ binding: 0, resource: colorView }, { binding: 1, resource: genSampler }] });
   let presentGroup = makePresentGroup();
   // ?bloomdbg=1: the composite shows the bloom alone (2: the glow target as the scene left it)
@@ -1199,7 +1203,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
           for (let m = 1; m < CUBE_MIPS; m++) {
             const mp = enc.beginRenderPass({ colorAttachments: [{ view: cubeViews[f][m], loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
             mp.setPipeline(cubeMipPipe);
-            mp.setBindGroup(0, device.createBindGroup({ layout: blitLayout, entries: [{ binding: 0, resource: cubeViews[f][m - 1] }, { binding: 1, resource: genSampler }] }));
+            mp.setBindGroup(0, cubeMipGroup(f, m - 1));
             mp.draw(3); mp.end();
           }
           cubeFaces++;

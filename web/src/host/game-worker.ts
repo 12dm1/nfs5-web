@@ -4,7 +4,7 @@
 // Everything that blocks (sleeps, waits, synchronous file I/O) blocks this
 // worker only, never the page.
 import {
-  CTL_EXIT, CTL_EXIT_CODE, CTL_IO_BEAT, CTL_IO_DOORBELL, CTL_NEXT_TID, CTL_POOL, CTL_POOL_READY, CTL_SLEEP, E, IO_SLOW_MS,
+  CTL_EXIT, CTL_EXIT_CODE, CTL_IO_BEAT, CTL_IO_DOORBELL, CTL_NEXT_TID, CTL_POOL, CTL_POOL_READY, CTL_SLEEP, CTL_TICK, CTL_TICK_WAITERS, E, IO_SLOW_MS,
   MAX_THREADS, Op, opName, POOL_IDLE, POOL_NONE, POOL_RUN_MAIN, RPC_DONE, RPC_IDLE, RPC_POSTED, RPC_SLOT, type BootConfig, type ToPage,
 } from './proto';
 
@@ -112,11 +112,23 @@ function writeUsAsNs(p: number, us: number) {
 // NFSU2_TEST_TIMER_MS=15.625 (tests): every sleep ends on that grid of the clock, as a wait does in Chrome on
 // Windows while the OS timer ticks every 15.6 ms (runtime/win32_ext.c, the frame pacer's sleep)
 let timerGrid = -1;
+// Where the browser's waits end on the OS timer's tick (Firefox on Windows: 15.6 ms for a 1 ms wait) clock.ts runs and
+// the end of a sleep is waited on its 1 ms tick.  Every wait keeps its timeout: without ticks it is as late as before
+const OS_TICK_MS = 17;
+function sleepMs(t0: number, ms: number) {
+  let v = Atomics.load(ctl, CTL_TICK);
+  if (v === 0) { Atomics.wait(ctl, CTL_SLEEP, 0, ms); return; }
+  const until = t0 + ms;
+  if (ms > OS_TICK_MS) Atomics.wait(ctl, CTL_SLEEP, 0, ms - OS_TICK_MS);
+  Atomics.add(ctl, CTL_TICK_WAITERS, 1);
+  for (let left; (left = until - performance.now()) > 0;) { v = Atomics.load(ctl, CTL_TICK); Atomics.wait(ctl, CTL_TICK, v, left); }
+  Atomics.sub(ctl, CTL_TICK_WAITERS, 1);
+}
 function sleepNs(ns: bigint) {
   let ms = Number(ns) / 1e6;
   if (timerGrid < 0) timerGrid = Number(cfg.env.NFSU2_TEST_TIMER_MS) || 0;
   if (ms > 0 && timerGrid > 0) { const now = T0MS + performance.now(); ms = Math.ceil((now + ms) / timerGrid) * timerGrid - now; }
-  if (ms > 0) { const t0 = performance.now(); Atomics.wait(ctl, CTL_SLEEP, 0, ms); const took = performance.now() - t0; blockedMs += took; slow(took, () => 'sleep'); }
+  if (ms > 0) { const t0 = performance.now(); sleepMs(t0, ms); const took = performance.now() - t0; blockedMs += took; slow(took, () => 'sleep'); }
 }
 
 function strings(list: string[]) { return list.map(s => te.encode(s + '\0')); }

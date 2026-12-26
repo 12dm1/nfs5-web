@@ -12,6 +12,8 @@ export const CTL_SLEEP = 4;          // a word nobody notifies: Atomics.wait on 
 export const CTL_POOL_READY = 5;     // bumped and notified as each pool worker becomes ready (thread-spawn waits on it)
 export const CTL_IO_BEAT = 6;        // bumped by the I/O worker's loop (every 50 ms at most): a thread whose request
                                      // goes unanswered tells a stuck request from a stopped worker (game-worker.ts io)
+export const CTL_TICK = 7;           // bumped and notified every 1-2 ms while the browser's own waits are too coarse (clock.ts); 0 = no such clock
+export const CTL_TICK_WAITERS = 8;   // the threads waiting for that tick
 export const CTL_POOL = 64;          // pool slot i: [CTL_POOL + 4*i + 0] state, +1 tid, +2 start arg
 // a slot's state: idle (its worker waits for a thread), 1 claimed, 2 running a thread, the process entry, or no worker
 // there (yet: the page starts workers as threads need them, process.ts)

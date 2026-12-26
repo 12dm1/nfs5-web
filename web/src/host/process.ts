@@ -123,6 +123,13 @@ export async function startProcess(o: ProcessOptions): Promise<GameProcess> {
         .finally(() => io.postMessage({ t: 'save-ready' }));
   };
 
+  // Firefox on Windows: a 1 ms wait takes 15.6 ms, the game's start (thousands of short sleeps) over a minute (clock.ts)
+  if (/Windows.*Firefox\//.test(navigator.userAgent)) {
+    const clock = new Worker(new URL('/host/clock.js', import.meta.url), { type: 'module', name: 'clock' });
+    clock.onerror = e => o.onNote?.(`[clock] did not start: ${e.message}`);
+    clock.postMessage(ctlBuf);
+    workers.push(clock);
+  }
   for (let s = 0; s < pool; s++) ctl[CTL_POOL + 4 * s] = POOL_NONE;   // each worker makes its slot idle when ready
   let started = 0, starting = 0, mostBusy = 0;
   const startWorker = () => {
