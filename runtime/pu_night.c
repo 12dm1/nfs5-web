@@ -86,6 +86,8 @@ static int g_idle;                       /* NIGHT4: no "24 hours" race: the CRP'
 static int g_rain;                       /* NIGHT4: a rainy day (the sidecar's flags bit 1, tools/day_textures.py) */
 static float g_rain_night = 0.35f;       /* NIGHT4_RAIN_NIGHT: how much of the night's colours a rainy day keeps */
 static int g_cfg = -1, g_test_on;
+static int g_left;                       /* a video mode was set (thrash_hle.c) and no race frame came since: the cars in the
+                                          * game's list are the last race's, their memory is somebody else's by now */
 static float g_force = -1.0f, g_light[3] = { 1.0f, 1.0f, 1.0f }, g_test_at = -1.0f;
 
 static void config(void){
@@ -243,9 +245,17 @@ static void write_red(void){
     }
 }
 
+/* the game sets a video mode: into the menus or out of them into the next race's loading screen, which was drawn with the last
+ * race's night and cars (a race left at night, then another one: the game stood still at its loading screen) */
+void pu_night_left(void){
+    g_left = 1;
+    if (r_night_track) r_night_track(0.0f, NULL);
+}
+
 /* every frame of a race (the HUD flush, runtime/pu_pur.c) */
 void pu_night_frame(void){
     config();
+    g_left = 0;
     if (!g_np){ if (r_night_track) r_night_track(0.0f, NULL); return; }
     if (g_test_at >= 0.0f){
         const int on = lm_race_seconds() >= g_test_at;
@@ -360,9 +370,16 @@ static void cars_parse(const char *crp, const uint8_t *b, long len){
             crp, n, ref[0], ref[1], ref[2], mid[0], mid[1], mid[2]);
 }
 
+/* the grid's cell of a coordinate; anywhere off the grid (a car of no race: any number) is far outside, not (int) of it: from
+ * INT_MAX the loops over a cell's neighbours never end */
+static int cell_of(float v, float v0, int n){
+    const float f = floorf((v - v0) / CELL);
+    return f >= -2.0f && f <= (float)n + 1.0f ? (int)f : -10;
+}
+
 /* the light at a world position: the nearest slice (its height counts double), between it and the neighbour on that side */
 static int car_light(const float *p, float *rgb, float *dist){
-    const int cx = (int)floorf((p[0] - g_gx0) / CELL), cz = (int)floorf((p[2] - g_gz0) / CELL);
+    const int cx = cell_of(p[0], g_gx0, g_gw), cz = cell_of(p[2], g_gz0, g_gh);
     int best = -1; float bd = 3.4e38f;
     for (int z = cz - 1; z <= cz + 1; z++) for (int x = cx - 1; x <= cx + 1; x++){
         if (x < 0 || z < 0 || x >= g_gw || z >= g_gh) continue;
@@ -394,7 +411,7 @@ static int car_light(const float *p, float *rgb, float *dist){
  * its neighbour); 0 away from every slice */
 static float roof_at(const float *p){
     if (!g_nsl || !(p[0] == p[0])) return 0.0f;
-    const int cx = (int)floorf((p[0] - g_gx0) / CELL), cz = (int)floorf((p[2] - g_gz0) / CELL);
+    const int cx = cell_of(p[0], g_gx0, g_gw), cz = cell_of(p[2], g_gz0, g_gh);
     int best = -1; float bd = 3.4e38f;
     for (int z = cz - 1; z <= cz + 1; z++) for (int x = cx - 1; x <= cx + 1; x++){
         if (x < 0 || z < 0 || x >= g_gw || z >= g_gh) continue;
@@ -424,7 +441,7 @@ static float roof_at(const float *p){
  * they are: the renderer asks for the lights once a frame, for the places at every draw, which the render interpolation moves).
  * Count; 0 when the cars keep the hour's light (no slice table, day, NIGHTCAR=0, the frontend) */
 int pu_night_cars(float *out, int max, int light){
-    if (!g_nsl || g_q <= 0 || g_idle || g_test_on || MR32(0x0065B928u)) return 0;
+    if (!g_nsl || g_q <= 0 || g_left || g_idle || g_test_on || MR32(0x0065B928u)) return 0;
     int n = (int)MR32(CARS_N_CARS), k = 0;
     if (n > max) n = max;
     static double last = -10.0;

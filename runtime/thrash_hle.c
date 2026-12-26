@@ -136,6 +136,7 @@ static void pace(void){
 __attribute__((weak)) int r_init(int w, int h){ (void)w; (void)h; return 0; }
 void r_restore(void) __attribute__((weak));
 void r_setvideomode(int w, int h, int bpp) __attribute__((weak));
+void pu_night_left(void) __attribute__((weak));      /* pu_night.c: the last race's night and cars are over */
 int r_window_mode(int *w, int *h) __attribute__((weak));
 /* The race's mode (entry 8, forced by runtime/pu_hooks.c race_mode), asked when a race starts: the page's window (web/src/gpu/renderer.ts
  * raceMode; widescreen: runtime/pu_ext.c pu_cam_*). NFS5_RACE_W: a fixed width at 960 lines, for tests. */
@@ -253,7 +254,8 @@ static int thrash_call_locked(CPU *c, const char *name, uint32_t *r){
         uint32_t i = ARG(0);
         if (i < 1 || i > 10) *r = 0;
         else { g_state[ST_SCREEN_W] = k_modes[i][0]; g_state[ST_SCREEN_H] = k_modes[i][1]; *r = 1;
-               if (g_rend) r_setvideomode((int)k_modes[i][0], (int)k_modes[i][1], (int)k_modes[i][2]); }
+               if (g_rend) r_setvideomode((int)k_modes[i][0], (int)k_modes[i][1], (int)k_modes[i][2]);
+               if (pu_night_left) pu_night_left(); }
         fprintf(stderr, "[thrash] setvideomode(%u, %u, %u) -> %u  (%ux%u %u bpp)\n", i, ARG(1), ARG(2), *r,
                 i <= 10 ? k_modes[i][0] : 0, i <= 10 ? k_modes[i][1] : 0, i <= 10 ? k_modes[i][2] : 0); }
     else if (!strcmp(n, "setstate@8")){ uint32_t id = ARG(0); if (id < NSTATE) g_state[id] = ARG(1); *r = 1;
