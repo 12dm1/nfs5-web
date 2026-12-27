@@ -64,20 +64,24 @@
 #include <math.h>
 #include "cpu.h"
 #include "pu_cars.h"
+#include "pu_nlook.h"
 
 int fileio_resolve_game(const char *win, char *out, size_t outsz);
 float lm_night(void);
 double lm_race_seconds(void);
 double lm_time_of_day(void);
-int lm_endurance_pending(void);
+int lm_light_pending(void);
 void r_night_track(float k, const float *rgb) __attribute__((weak));   /* runtime/web/r_web.c */
 void r_night_windows(int n, const uint8_t *maps, float gain) __attribute__((weak));
 void r_night_daymaps(int n, const uint8_t *maps) __attribute__((weak));
 
-typedef struct { uint32_t addr, n, first; int ok; } DfPart;
+typedef struct { uint32_t addr, n, first; int ok, what; } DfPart;      /* what: TOD2, 0 the road, 1 the ground and buildings by it, 2 things */
 static DfPart *g_part;
 static int g_np;
 static uint32_t *g_day, *g_ngt, g_total;
+static uint32_t *g_ngt0;                 /* TOD2: the sidecar's night, g_ngt with the night tool's values; NULL until one is set */
+static uint8_t *g_kind;                  /* TOD2: the sidecar's KIND chunk: a corner in a tunnel (1 + 254 x near its lamps), 0 outside; or NULL */
+static unsigned g_look_seen; static int g_look_wait;
 static uint32_t g_buf, g_magic;
 static char g_crp[64];
 static int g_q = -1;                     /* the blend written last, 0..256 */
@@ -115,7 +119,8 @@ static void windows_parse(const char *crp, const uint8_t *b, long len);
 static void drop(void){
     cars_drop();
     if (r_night_windows) r_night_windows(0, NULL, 0.0f);
-    free(g_part); free(g_day); free(g_ngt);
+    free(g_part); free(g_day); free(g_ngt); free(g_ngt0); free(g_kind);
+    g_ngt0 = NULL; g_kind = NULL; g_look_seen = 0;
     g_part = NULL; g_day = g_ngt = NULL; g_np = 0; g_total = 0; g_buf = 0; g_q = -1; g_crp[0] = 0; g_test_on = 0; g_inv = g_idle = g_rain = 0;
 }
 
@@ -152,6 +157,7 @@ void pu_night_file(const char *path, uint32_t self, int ok){
     while (base > path && base[-1] != '\\' && base[-1] != '/') base--;
     if (base - path < 6 || strncasecmp(base - 6, "Track", 5)) return;     /* GameData\Track\x.crp, not Sky, cars, objects */
     drop();
+    { char name[64]; snprintf(name, sizeof name, "%s", base); name[strlen(name) - 4] = 0; pu_look_load(name); }
     /* the buffer; its size is not in this file object (+0Ch is 0 for the track's read, 004876E0): the file's own size,
      * which is the archive's when the file is stored unpacked ("karT"), as the converter writes it */
     const uint32_t buf = MR32(self + 4u);
@@ -174,6 +180,17 @@ void pu_night_file(const char *path, uint32_t self, int ok){
         const uint32_t e = at + i * 16u, np = rd32(b + e + 8);
         const int64_t t = (int64_t)e + (int64_t)(int32_t)rd32(b + e + 12) * 16;
         if (np > 4096 || t < 0 || t + (int64_t)np * 16 > size) continue;
+        int what = 1;
+        for (uint32_t j = 0; j < np; j++){             /* the article's Name part */
+            const uint8_t *r = b + t + j * 16u;
+            if (memcmp(r, "emaN", 4)) continue;
+            const int64_t d = (r[4] & 2) ? t + j * 16 + (int32_t)rd32(r + 12) : (int64_t)rd32(r + 12);
+            if (d >= 0 && d + 16 <= size){
+                const char *nm = (const char *)b + d;
+                what = !strncmp(nm, "RD", 2) && nm[2] >= '0' && nm[2] <= '9' ? 0 : !strncmp(nm, "CNK", 3) || !strncasecmp(nm, "TERRAIN", 7) || !strncasecmp(nm, "WOBJ", 4) ? 1 : 2;
+            }
+            break;
+        }
         for (uint32_t j = 0; j < np; j++){
             const uint8_t *r = b + t + j * 16u;
             if (r[3] != 'd' || r[2] != 'f') continue;
@@ -181,7 +198,7 @@ void pu_night_file(const char *path, uint32_t self, int ok){
             const int64_t d = (r[4] & 2) ? t + j * 16 + (int32_t)rd32(r + 12) : (int64_t)rd32(r + 12);
             if (d < 0 || d + len > size) continue;
             if (g_np == cap){ cap *= 2; g_part = realloc(g_part, (size_t)cap * sizeof *g_part); }
-            g_part[g_np].addr = buf + (uint32_t)d; g_part[g_np].n = len / 4u; g_part[g_np].first = g_total;
+            g_part[g_np].addr = buf + (uint32_t)d; g_part[g_np].n = len / 4u; g_part[g_np].first = g_total; g_part[g_np].what = what;
             g_total += len / 4u; g_np++;
         }
     }
@@ -211,14 +228,59 @@ void pu_night_file(const char *path, uint32_t self, int ok){
         fprintf(stderr, "[night] %s: NIGHT4 a night track: the sidecar is its %s day (%u bytes read, file %u)\n", base,
                 g_rain ? "rainy" : (sflags & 2u) ? "rainy (NIGHT4_RAIN=0: clear)" : "clear", size, (uint32_t)st.st_size);
     }
+    for (long at = body; at + 8 <= slen; ){            /* TOD2: 'KIND', u32 n, n bytes, to a whole word */
+        const uint32_t n = rd32(s + at + 4);
+        if (!memcmp(s + at, "SLIC", 4) && n <= 100000){ at += 8 + (long)n * 20; continue; }
+        if (!memcmp(s + at, "KIND", 4) && n == g_total && at + 8 + (long)n <= slen){ g_kind = malloc(n); if (g_kind) memcpy(g_kind, s + at + 8, n); }
+        break;
+    }
     cars_parse(base, s + body, slen - body);
-    if (!g_inv || g_force >= 0.0f || lm_endurance_pending()) windows_parse(base, s + body, slen - body);
+    if (!g_inv || g_force >= 0.0f || lm_light_pending()) windows_parse(base, s + body, slen - body);
     else fprintf(stderr, "[night] %s: not a 24 hours race: no day textures\n", base);
     free(s);
     g_buf = buf; g_magic = MR32(buf);
     fprintf(stderr, "[night] %s: %d df parts, %u colours at %08x (%u bytes), night colours for %d, %d not matching the day ones\n",
             base, g_np, g_total, buf, size, changed, bad);
     if (bad * 4 > g_np){ fprintf(stderr, "[night] %s: too many parts do not match: off\n", base); drop(); }
+}
+
+/* TOD2: the night colours with the night tool's values (runtime/pu_nlook.c), from the sidecar's. The moon's part of a corner is
+ * known from its day colour (tools/stock_night.py moonlight; a track without the KIND chunk: NFS4's nights, about .4 .46 .72 of
+ * the day), the rest is the lamps'; a corner in a tunnel has the tunnel's values. */
+static void night_look(void){
+    const float part[3] = { pu_look_night(NL_ROAD), pu_look_night(NL_GROUND), pu_look_night(NL_THINGS) };
+    const float hue = pu_look_night(NL_HUE), lamps = pu_look_night(NL_LAMPS), tun = pu_look_night(NL_TUNNEL), cave = pu_look_night(NL_CAVE);
+    const int own = part[0] == 1.0f && part[1] == 1.0f && part[2] == 1.0f && hue == 1.0f && lamps == 1.0f && tun == 1.0f && cave == 1.0f;
+    if (own && !g_ngt0) return;
+    if (!g_ngt0){ g_ngt0 = malloc((size_t)g_total * 4); if (!g_ngt0) return; memcpy(g_ngt0, g_ngt, (size_t)g_total * 4); }
+    if (own){ memcpy(g_ngt, g_ngt0, (size_t)g_total * 4); return; }
+    static const float FAR[3] = { 0.52f, 0.37f, 0.30f }, NFS4[3] = { 0.72f, 0.46f, 0.40f };       /* b, g, r */
+    for (int i = 0; i < g_np; i++){
+        const DfPart *p = &g_part[i];
+        if (!p->ok) continue;
+        const float k = part[p->what];
+        const uint8_t *d = (const uint8_t *)(g_day + p->first), *n = (const uint8_t *)(g_ngt0 + p->first);
+        const uint8_t *kind = g_kind ? g_kind + p->first : NULL;
+        uint8_t *o = (uint8_t *)(g_ngt + p->first);
+        for (uint32_t c = 0; c < p->n; c++, d += 4, n += 4, o += 4){
+            float v[3];
+            if (kind && kind[c]){
+                const float t = (float)(kind[c] - 1) / 254.0f, m = tun * t + cave * (1.0f - t);
+                for (int j = 0; j < 3; j++) v[j] = (float)n[j] * m;
+            } else {
+                float grey = 0.114f * (float)d[0] + 0.587f * (float)d[1] + 0.299f * (float)d[2], moon[3], sum = 0.0f;
+                if (grey < 1.0f) grey = 1.0f;
+                const float soft = g_kind ? sqrtf(130.0f / grey) : 1.0f;
+                for (int j = 0; j < 3; j++){
+                    moon[j] = g_kind ? soft * (0.4f * (float)d[j] + 0.6f * grey) * FAR[j] : (float)d[j] * NFS4[j];
+                    if (moon[j] > (float)n[j]) moon[j] = (float)n[j];
+                }
+                sum = 0.114f * moon[0] + 0.587f * moon[1] + 0.299f * moon[2];
+                for (int j = 0; j < 3; j++){ const float m = (sum + (moon[j] - sum) * hue) * k; v[j] = (m < 0.0f ? 0.0f : m) + ((float)n[j] - moon[j]) * lamps; }
+            }
+            for (int j = 0; j < 3; j++) o[j] = v[j] < 0.0f ? 0 : v[j] > 255.0f ? 255 : (uint8_t)(v[j] + 0.5f);
+        }
+    }
 }
 
 /* the df bytes = day + (night - day) x q / 256 */
@@ -247,8 +309,15 @@ static void write_red(void){
 
 /* the game sets a video mode: into the menus or out of them into the next race's loading screen, which was drawn with the last
  * race's night and cars (a race left at night, then another one: the game stood still at its loading screen) */
-void pu_night_left(void){
+void lm_left(void);                                   /* runtime/pu_lemans.c */
+void pu_night_left(int menu){
     g_left = 1;
+    lm_left();
+    /* the game's night flag (00628A28, below) stays 1 until the next race's track is set up: the menus' car was drawn as in a night
+     * (0043AE50, 0043D800, 00439C60) after Monte Carlo */
+    { static int lg = -1; if (lg < 0) lg = getenv("NIGHTLOG") != NULL;
+      if (lg) fprintf(stderr, "[night] a video mode is set (%s), the game's night flag was %d\n", menu ? "menus" : "race", MR16(0x00628A28u)); }
+    if (menu) MR16(0x00628A28u) = 0;
     if (r_night_track) r_night_track(0.0f, NULL);
 }
 
@@ -256,6 +325,11 @@ void pu_night_left(void){
 void pu_night_frame(void){
     config();
     g_left = 0;
+    pu_look_frame();
+    if (g_np && g_test_at < 0.0f && pu_look_changed() != g_look_seen && ++g_look_wait >= 3){      /* a slider moves every frame: 20 times a second is enough */
+        g_look_seen = pu_look_changed(); g_look_wait = 0;
+        night_look(); g_q = -1;
+    }
     if (!g_np){ if (r_night_track) r_night_track(0.0f, NULL); return; }
     if (g_test_at >= 0.0f){
         const int on = lm_race_seconds() >= g_test_at;
@@ -297,8 +371,9 @@ void pu_night_frame(void){
 }
 
 /* ---- NIGHT2: the cars' light (see the top) ---- */
-typedef struct { float p[3], rgb[3], roof; } CarSlice;   /* rgb: the light at full night, before NIGHTCOL_LIGHT; roof: 0..1
-                                                          * of the road there under a roof (NIGHT4: no rain) */
+typedef struct { float p[3], rgb[3], moon[3], roof; } CarSlice;   /* rgb: the light at full night, before NIGHTCOL_LIGHT; roof: 0..1
+                                                          * of the road there under a roof (NIGHT4: no rain); moon: TOD2, the
+                                                          * part of rgb that is the moon's, the rest is the lamps' */
 static CarSlice *g_sl;
 static int g_nsl, g_car_on = -1, g_car_log, g_car_test;
 static float g_sl_far[3];                             /* away from every slice: the track's median */
@@ -332,9 +407,15 @@ static void cars_parse(const char *crp, const uint8_t *b, long len){
         const uint8_t *r = b + 8 + i * 20;
         memcpy(g_sl[i].p, r, 12);
         g_sl[i].roof = r[18] / 255.0f;
+        /* TOD2: the moon's part, as night_look has it for a corner (r, g, b here) */
+        static const float FAR[3] = { 0.30f, 0.37f, 0.52f }, NFS4[3] = { 0.40f, 0.46f, 0.72f };
+        float grey = 0.299f * r[12] + 0.587f * r[13] + 0.114f * r[14];
+        if (grey < 1.0f) grey = 1.0f;
         for (int c = 0; c < 3; c++){
             float v = r[15 + c] / ref[c];
             g_sl[i].rgb[c] = v < 0.04f ? 0.04f : v > 1.25f ? 1.25f : v;
+            const float m = (g_kind ? sqrtf(130.0f / grey) * (0.4f * r[12 + c] + 0.6f * grey) * FAR[c] : r[12 + c] * NFS4[c]) / ref[c];
+            g_sl[i].moon[c] = m < g_sl[i].rgb[c] ? m : g_sl[i].rgb[c];
         }
     }
     for (int c = 0; c < 3; c++){
@@ -377,8 +458,20 @@ static int cell_of(float v, float v0, int n){
     return f >= -2.0f && f <= (float)n + 1.0f ? (int)f : -10;
 }
 
-/* the light at a world position: the nearest slice (its height counts double), between it and the neighbour on that side */
-static int car_light(const float *p, float *rgb, float *dist){
+/* TOD2: a slice's light with the night tool's values: the moon's part by the cars' own, the lamps' by theirs and by what the lamps (in
+ * a tunnel the tunnel's light) have on the track, so a car under a brighter lamp is brighter too */
+static float g_car_moon = 1.0f, g_car_lamp = 1.0f, g_car_tun = 1.0f;
+static void slice_light(const CarSlice *s, float *rgb){
+    const float lamp = g_car_lamp + (g_car_tun - g_car_lamp) * s->roof;
+    for (int c = 0; c < 3; c++){
+        const float v = s->moon[c] * g_car_moon + (s->rgb[c] - s->moon[c]) * lamp;
+        rgb[c] = v > 2.0f ? 2.0f : v;
+    }
+}
+
+/* the light at a world position: the nearest slice (its height counts double), between it and the neighbour on that side; base: the
+ * same without the night tool's values */
+static int car_light(const float *p, float *rgb, float *base, float *dist){
     const int cx = cell_of(p[0], g_gx0, g_gw), cz = cell_of(p[2], g_gz0, g_gh);
     int best = -1; float bd = 3.4e38f;
     for (int z = cz - 1; z <= cz + 1; z++) for (int x = cx - 1; x <= cx + 1; x++){
@@ -389,7 +482,10 @@ static int car_light(const float *p, float *rgb, float *dist){
             if (d < bd){ bd = d; best = g_gi[k]; }
         }
     }
-    if (best < 0 || !(p[0] == p[0])){ memcpy(rgb, g_sl_far, sizeof g_sl_far); *dist = -1.0f; return -1; }
+    if (best < 0 || !(p[0] == p[0])){
+        for (int c = 0; c < 3; c++){ base[c] = g_sl_far[c]; rgb[c] = g_sl_far[c] * g_car_moon; }
+        *dist = -1.0f; return -1;
+    }
     *dist = sqrtf(bd);
     for (int side = 0; side < 2; side++){
         const int a = side ? best - 1 : best, b = side ? best : best + 1;
@@ -400,10 +496,11 @@ static int car_light(const float *p, float *rgb, float *dist){
         float t = ((p[0] - pa[0]) * ex + (p[1] - pa[1]) * ey + (p[2] - pa[2]) * ez) / l2;
         if (side == 0 && t <= 0.0f) continue;              /* behind the nearest: the segment before it */
         t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-        for (int c = 0; c < 3; c++) rgb[c] = g_sl[a].rgb[c] + (g_sl[b].rgb[c] - g_sl[a].rgb[c]) * t;
+        float la[3], lb[3]; slice_light(&g_sl[a], la); slice_light(&g_sl[b], lb);
+        for (int c = 0; c < 3; c++){ rgb[c] = la[c] + (lb[c] - la[c]) * t; base[c] = g_sl[a].rgb[c] + (g_sl[b].rgb[c] - g_sl[a].rgb[c]) * t; }
         return best;
     }
-    memcpy(rgb, g_sl[best].rgb, sizeof rgb[0] * 3);
+    slice_light(&g_sl[best], rgb); memcpy(base, g_sl[best].rgb, sizeof base[0] * 3);
     return best;
 }
 
@@ -447,6 +544,7 @@ int pu_night_cars(float *out, int max, int light){
     static double last = -10.0;
     const double t = lm_race_seconds();
     const int lg = light && g_car_log && (t - last >= 2.0 || t < last);
+    if (light){ g_car_moon = pu_look(NL_CAR); g_car_lamp = pu_look(NL_CARLAMP) * pu_look(NL_LAMPS); g_car_tun = pu_look(NL_CARLAMP) * pu_look(NL_TUNNEL); }
     float lo = 9.0f, hi = -1.0f, dmax = 0.0f; int s_lo = -1, s_hi = -1;
     for (int i = 0; i < n; i++){
         const uint32_t car = MR32(CARS_L_CARS + 4u * (uint32_t)i);
@@ -454,12 +552,12 @@ int pu_night_cars(float *out, int max, int light){
         float *o = out + 16 * k;
         memcpy(o, g_mem + car + 0x330, 12); memcpy(o + 3, g_mem + car + 0x364, 36);   /* as drawn (pu_interp.c blends them) */
         if (!light){ k++; continue; }
-        float d;
-        const int s = car_light(o, o + 12, &d);
+        float d, base[3];
+        const int s = car_light(o, o + 12, base, &d);
         /* NIGHT4: a night track's cars by night as the stock night lights them (all of it: the night CRP's colours are
          * dark, by them the cars went near black; user 2026-12-18). NIGHT4_CAR sets it */
         if (g_inv){ static float v = -1.0f; if (v < 0.0f){ const char *e = getenv("NIGHT4_CAR"); v = e && *e ? (float)atof(e) : 1.0f; }
-                    o[12] = o[13] = o[14] = v; }
+                    for (int c = 0; c < 3; c++) o[12 + c] = v * o[12 + c] / (base[c] > 1e-3f ? base[c] : 1e-3f); }
         if (g_car_test){ o[12] = 1.25f; o[13] = o[14] = 0.04f; }
         for (int c = 0; c < 3; c++) o[12 + c] *= g_light[c];
         o[15] = 1.0f;
@@ -491,6 +589,7 @@ static void windows_parse(const char *crp, const uint8_t *b, long len){
     while (at + 8 <= len){
         const uint32_t n = rd32(b + at + 4);
         if (!memcmp(b + at, "SLIC", 4)){ if (n > 100000) break; at += 8 + (long)n * 20; continue; }
+        if (!memcmp(b + at, "KIND", 4)){ if ((long)n > len) break; at += 8 + ((long)n + 3 & ~3L); continue; }
         const int wmap = !memcmp(b + at, "WMAP", 4), dmap = !memcmp(b + at, "DMAP", 4);
         if ((!wmap && !dmap) || n > 4096) break;
         long end = at + 8;
@@ -524,7 +623,7 @@ void sub_00449b70(CPU *restrict c){
     sub_00449b70_orig(c);
     if (!MR16(0x00628A28u) || !g_inv || g_force >= 0.0f) return;
     static int keep = -1; if (keep < 0){ const char *e = getenv("NIGHT4_FLAG"); keep = e && *e == '1'; }
-    if (keep || !lm_endurance_pending()) return;
+    if (keep || !lm_light_pending()) return;
     MR16(0x00628A28u) = 0;
     MR32(0x0061BD4Cu) = 0;   /* its headlight layer's colour (00452680 sets it on night tracks only): one from an earlier race would light a stale place */
     static char said[64];
@@ -541,9 +640,10 @@ static float roof_at(const float *p);
 #define RAIN_AMOUNT 0.55      /* user 2026-12-18: 0.8 was 1.5 x too much */
 void sub_0045a8e0(CPU *restrict c){
     sub_0045a8e0_orig(c);
-    if (!pu_night_rain()) return;
+    const float set = pu_look(NL_RAIN);                /* TOD2: the night tool's rain; below 0 = the track's own */
+    if (set < 0.0f && !pu_night_rain()) return;
     float lm_rain(void);
-    double d = RAIN_AMOUNT * (double)lm_rain();       /* the track's own sky has no rain: the rain is ours */
+    double d = set >= 0.0f ? (double)set : RAIN_AMOUNT * (double)lm_rain();       /* the track's own sky has no rain: the rain is ours */
     /* none under a roof (the tunnel; user 2026-12-18 "rain in the tunnel"): the player's car (0065741C, the racers' list) */
     const int pl = (int)MR32(0x0065741Cu);
     const uint32_t car = pl >= 0 && pl < 16 ? MR32(CARS_L_RACER + 4u * (uint32_t)pl) : 0u;
@@ -590,9 +690,14 @@ int pu_file_redirect(const char *win, char *out, size_t outsz){
     if (n < 9 || n > 250 || (strcasecmp(win + n - 4, ".fsh") && strcasecmp(win + n - 4, ".txt") && strcasecmp(win + n - 4, ".bin"))) return 0;
     const char *b = win + n - 4;
     while (b > win && b[-1] != '\\' && b[-1] != '/') b--;
-    if (b - win < 4 || strncasecmp(b - 4, "Sky", 3) || !lm_endurance_pending()) return 0;
+    if (b - win < 4 || strncasecmp(b - 4, "Sky", 3) || !lm_light_pending()) return 0;
     char name[64], ncl[300], host[1024];
     snprintf(name, sizeof name, "%.*s", (int)(win + n - 4 - b), b);
+    /* TOD2: the Autobahn's clouds over this track's own sky and backdrop (tools/cloud_sky.py: Sky\\<track>_ab.fsh, .txt) */
+    if (strcasecmp(win + n - 4, ".bin") && pu_look_clouds(name)){
+        snprintf(out, outsz, "%.*s%s_ab%s", (int)(b - win), win, name, win + n - 4);
+        if (fileio_resolve_game(out, host, sizeof host)){ fprintf(stderr, "[look] %s: the clouds of %s\n", win, out); return 1; }
+    }
     snprintf(ncl, sizeof ncl, "GameData\\Track\\%s.ncl", name);
     if (!fileio_resolve_game(ncl, host, sizeof host)) return 0;
     FILE *f = fopen(host, "rb");

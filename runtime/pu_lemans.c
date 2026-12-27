@@ -28,6 +28,7 @@
 #include <strings.h>
 #include "cpu.h"
 #include "pu_cars.h"
+#include "pu_nlook.h"
 
 uint32_t pur_call(uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
 
@@ -62,6 +63,12 @@ static double g_dawn_at = 0.82;     /* the dawn's share of the race (hours_since
 
 static uint32_t g_last_tick;      /* a smaller tick = a new race */
 static int g_race = -1;           /* this race: -1 unknown, 0 normal, 1 endurance */
+static double g_hour = -1.0;      /* TOD1 (runtime/pu_daytime.c): a race whose clock stands still at this hour, -1 = none */
+/* out of a race: from a video mode set (pu_night_left, thrash_hle.c) to the next race's first HUD frame. The hour stayed with the last
+ * race, and the menus' cars, lit by the game's same light layer (lm_ambient_push), kept the night (user 2026-12-26) */
+static int g_out = 1;
+#define LIT (!g_out && (g_race == 1 || g_hour >= 0.0))      /* the light of the hour is on */
+double pu_daytime_hour(const char *dir);
 static char g_gt4_tracks[256] = "lemans,nurburg";   /* LM_GT4_TRACKS (as runtime/ext/hs_ai.cpp): the morning mist's tracks */
 static int g_gt4;                 /* this race is on one of them */
 static float g_mist_d = 0.002f;   /* LM_MIST: the mist's fog density at its thickest (1/m: 26 % at 150 m, 55 % at 400 m); 0 = off */
@@ -121,6 +128,8 @@ int lm_race_on(void){
         const int mode = net ? MR32(NET_RMODE) == 4u : pur_menu_endurance();
         g_race = (mode || (g_tracks[0] && in_list(g_tracks, name))) && MR32(RACE_TYPE) != 3u;   /* not a knockout */
         g_gt4 = in_list(g_gt4_tracks, name);
+        g_hour = g_race ? -1.0 : pu_daytime_hour(name);
+        if (g_hour >= 0.0) fprintf(stderr, "[lm] TOD1 race on '%s' at %.1f h\n", name, g_hour);
         g_frozen = 0; g_lamps = 0; g_lamps_logged = 0;
         memset(g_best, 0, sizeof g_best);
         if (g_race){
@@ -154,6 +163,17 @@ int lm_endurance_pending(void){
 #endif
 }
 
+/* will the light of an hour be on in the race being set up (24 hours, or a time of day that is not the track's own)? */
+int lm_light_pending(void){
+#ifndef __wasm__
+    return 0;
+#else
+    if (lm_endurance_pending()) return 1;
+    char name[32]; memcpy(name, g_mem + TRACK_NAME, 31); name[31] = 0;
+    return pu_daytime_hour(name) >= 0.0;
+#endif
+}
+
 /* seconds of race time (0 before the green light) */
 double lm_race_seconds(void){
     const uint32_t tick = g_frozen ? g_freeze_tick : MR32(SIMTICK);
@@ -178,9 +198,9 @@ static double hours_since_start(double f){
     return k[i - 1][0] + (k[i][0] - k[i - 1][0]) * (f - k[i - 1][1]) / (k[i][1] - k[i - 1][1]);
 }
 
-/* hours, 0..24: the race's time of day (the renderer's day/night); -1 when no endurance race runs */
+/* hours, 0..24: the race's time of day (the renderer's day/night); -1 = the track's own light */
 double lm_time_of_day(void){
-    if (g_race != 1) return -1.0;
+    if (g_race != 1) return g_hour;
     double f = lm_race_seconds() / (g_minutes * 60.0);
     if (f > 1.0) f = 1.0;
     double h = g_start_hour + hours_since_start(f);
@@ -217,7 +237,7 @@ static void light_at(double h, float *world, float *sky){
     for (int k = 0; k < 3; k++){ world[k] = a[1 + k] + (b[1 + k] - a[1 + k]) * t; sky[k] = a[4 + k] + (b[4 + k] - a[4 + k]) * t; }
 }
 
-float lm_night(void){ return g_race == 1 ? g_dark : 0.0f; }
+float lm_night(void){ return LIT ? g_dark : 0.0f; }
 
 void r_daylight(int on, const float *world, const float *sky) __attribute__((weak));   /* runtime/web/r_web.c */
 void r_mist(float density, const float *rgb) __attribute__((weak));                    /* runtime/web/r_web.c */
@@ -242,7 +262,7 @@ static float rain_at(double h){
     else t = (float)((23.0 - h) / 3.5);
     return t * t * (3.0f - 2.0f * t);
 }
-float lm_rain(void){ return g_race == 1 && pu_night_rain() ? rain_at(lm_time_of_day()) : 0.0f; }
+float lm_rain(void){ return LIT && pu_night_rain() ? rain_at(lm_time_of_day()) : 0.0f; }
 
 /* LM2 morning mist (user 2026-12-15: "a little morning fog at dawn, on the GT4 tracks only"): from 04:30 it thickens to
  * 05:45, holds to 06:45 and is gone by 09:00 (with the race's clock about 7:32 .. 8:59 of 10 minutes); a pale blue-grey that
@@ -280,7 +300,7 @@ void lm_sun(uint32_t sun){
     }
     /* NIGHT4 rainy day: the track's own sun (Monaco's night one is at the top of the sky: the light the cars' paint takes,
      * renderer.ts sunVisibility; moved down, the cars went dull at night: user 2026-12-19); the rain's sky hides it by day */
-    if (g_race != 1 || pu_night_rain()){
+    if (!LIT || pu_night_rain()){
         if (memcmp(cur, base, sizeof cur)){ MRF32(sun + 0x11Cu) = base[0]; MRF32(sun + 0x120u) = base[1]; MRF32(sun + 0x124u) = base[2]; }
         memset(ours, 0, sizeof ours);
         return;
@@ -310,9 +330,36 @@ void lm_sun(uint32_t sun){
 }
 
 /* every frame (the HUD flush): the renderer's light, the lamps at dusk and dawn */
+/* TOD1 (user 2026-12-26, "the car is very dark in places, Pyrenees"): the light the game's car light layer (00446530,
+ * runtime/pu_paint.c) takes from [006115CC]: the ambient +1Ch and the sun's colour +90h (rgb floats).  The game sets them
+ * every frame for the place on the track: .13 .. .37 ambient on the stock day tracks with trees and rocks, 1 and more on the
+ * NFS4 tracks.  At night the light of the road under the car (pu_night.c) came on top and a car's shaded side went black.  The
+ * sun goes with the day: for the layer's run the ambient is raised to 1 by the night and the sun halved. */
+static float g_amb[6]; static uint32_t g_amb_s;
+void lm_ambient_push(void){
+    g_amb_s = 0;
+    if (!LIT || g_dark <= 0.0f || MR16(0x00628A28u)) return;           /* the game's own night tracks light their cars themselves */
+    const uint32_t S = MR32(0x006115CCu);
+    if (S < 0x10000u || S >= GUEST_END - 0x100u) return;
+    memcpy(g_amb, g_mem + S + 0x1Cu, 12); memcpy(g_amb + 3, g_mem + S + 0x90u, 12);
+    const float amb = 0.299f * g_amb[0] + 0.587f * g_amb[1] + 0.114f * g_amb[2];
+    if (!(amb >= 0.0f && amb < 1.0f)) return;
+    const float w = g_dark * (amb < 0.3f ? 1.0f : (1.0f - amb) / 0.7f);
+    float put[6];
+    for (int j = 0; j < 3; j++){ put[j] = g_amb[j] < 1.0f ? g_amb[j] + (1.0f - g_amb[j]) * g_dark : g_amb[j]; put[3 + j] = g_amb[3 + j] * (1.0f - 0.5f * w); }
+    memcpy(g_mem + S + 0x1Cu, put, 12); memcpy(g_mem + S + 0x90u, put + 3, 12);
+    g_amb_s = S;
+    static int said; if (!said){ said = 1; fprintf(stderr, "[lm] TOD1 a car's ambient %.2f -> %.2f, sun %.2f -> %.2f (night %.2f)\n",
+                                                   (double)g_amb[1], (double)put[1], (double)g_amb[4], (double)put[4], (double)g_dark); }
+}
+void lm_ambient_pop(void){
+    if (!g_amb_s) return;
+    memcpy(g_mem + g_amb_s + 0x1Cu, g_amb, 12); memcpy(g_mem + g_amb_s + 0x90u, g_amb + 3, 12); g_amb_s = 0;
+}
+
 static void light_update(void){
     if (!r_daylight) return;
-    if (g_race != 1){ r_daylight(0, NULL, NULL); if (r_mist) r_mist(0.0f, NULL); if (r_mist_sky) r_mist_sky(0.0f, NULL);
+    if (!LIT){ r_daylight(0, NULL, NULL); if (r_mist) r_mist(0.0f, NULL); if (r_mist_sky) r_mist_sky(0.0f, NULL);
                       if (r_sky_dome) r_sky_dome(0, NULL); if (r_rain_light) r_rain_light(NULL); g_dark = 0.0f; return; }
     float world[3], sky[3];
     light_at(lm_time_of_day(), world, sky);
@@ -333,7 +380,7 @@ static void light_update(void){
     if (r_rain_light){
         float lit[3];
         for (int j = 0; j < 3; j++) lit[j] = world[j] + (g_rain_lit[j] - world[j]) * g_dark;
-        r_rain_light(rain ? lit : NULL);
+        r_rain_light(rain || pu_look(NL_RAIN) > 0.0f ? lit : NULL);      /* TOD2: the night tool's rain too (in the world's light it is not to be seen) */
     }
     if (r_mist){
         static const float rgb[3] = { 0.80f, 0.83f, 0.87f };
@@ -496,8 +543,24 @@ static float text_width(const char *s, int font){
     return box[2] > 0.0f && box[2] < 640.0f ? box[2] : 7.0f * (float)strlen(s);
 }
 
+/* ... and the next race is a new one whatever its tick (one left before its clock started: 0 is not below 0, the next race kept its hour) */
+void lm_left(void){ g_out = 1; g_dark = 0.0f; g_last_tick = 0xFFFFFFFFu; }
+/* the race's first picture, before its first draw (the sky: pu_nlook.c 0045D470): the light was set by the HUD, the picture's last, and a
+ * night began with one picture of the day */
+void lm_first(void){
+#ifdef __wasm__
+    void pu_night_frame(void);
+    if (!g_out) return;
+    if (getenv("NIGHTLOG")) fprintf(stderr, "[lm] the race's first picture, tick %u, screens %u\n", MR32(SIMTICK), MR32(0x0065B928u));
+    lm_race_on();
+    g_out = 0;
+    light_update();
+    pu_night_frame();
+#endif
+}
 void lm_hud(void){
 #ifdef __wasm__
+    g_out = 0;
     light_update();
     if (g_race != 1) return;
     const uint32_t ww = MR32(WRONG_WAY), tv = ww ? MR32(ww + 0x10u) : 0, font = tv ? MR32(tv + 0x14u) : 0;

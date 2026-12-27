@@ -1,12 +1,10 @@
 # COOP1: a co-op career, proposals
 
-Research 2026-12-25. **Status: under discussion, nothing is built and nothing is to be built yet.** The user stopped the
-trial ("a complex task, not to be done off-hand; foresee every point of the game's mechanics") and asked for a page with
-the screens and a discussion: a private page, 19 questions with options and comments, 44 rules, 5 checks. **Where the page and sections 5 to 8 below differ, the page is newer**: roles participant /
-helper per race, helper's pay capped by the richest event open to him, the borrowed car is Dylan's, the partner takes
-Dylan's seat, own standings of each, 2 minutes at the finish, contacts between partners leave no repair bill. How the career works inside and what each piece costs:
-`COOP1-career-internals.md` (static reading). This file: what the user asked for, what other games do, how the career's
-screens look when walked through, the variants, the recommendation, the open decisions.
+Research 2026-12-25. **Status: the user has decided the main points (section 9), five follow-up questions are open, nothing is
+built.** The discussion runs on a private page with screens, questions and the full table of rules. **Section 9 overrides
+sections 5 to 8**, which keep the first proposal: no helper role, no loaned car, joining only before the first race, up to
+three players. How the career works inside and what each piece costs: `COOP1-career-internals.md` (static reading). New
+events that will probably come first: `RFG1-reforged-tournaments.md`.
 
 ## 1. The request
 
@@ -106,3 +104,32 @@ fit into the first three together, nobody needs the other's place (an earlier dr
 Cost known only after step 1; the internals document lists five medium pieces (M) and several small ones. The largest
 risks: the network race has no rubber band for the AI, so opponents may be stronger or weaker than in the career (E5),
 and results must not be paid twice.
+
+## 9. Decisions of the user (2026-12-25, all questions answered)
+
+| Point | Decision |
+|---|---|
+| Players | up to three |
+| Finding | friends and strangers on one page; a stranger's question goes to everybody in the menus, at most once in 10 minutes, can be switched off |
+| Joining | only before the first race |
+| Who may drive | only participants: event open to him, own allowed car, fee. The others are listed greyed with the reason ("another era: Golden"). Clubs and Reforged events are easier, they do not depend on the era |
+| Tracks, garage | the opener picks the track; no timer in the garage |
+| Money | everybody pays and earns for himself |
+| Seats | Backlash, the slowest, gives up his seat; the partner counts in my table |
+| Contacts | as with opponents, the damage is paid for |
+| Traffic events | driven without traffic |
+| Finish | wait without a limit |
+| Leaving a race | last place, no second run |
+| Line lost and not back | the bot's result counts |
+| Prize-car race | everybody alone |
+| Order | trial, then friends, then strangers; shown to the user after each step |
+
+Open (recommendation first):
+
+1. Leaving = last place but a lost line = the bot's result, so pulling the cable pays off: a closed game counts as leaving, a
+   broken line as lost / everything last place / everything the bot's result.
+2. Which two opponents go with three players: Dylan and Backlash / Backlash and Amazon / Dylan and Parise. A simple model with
+   three players as good as Parise (alone 85 %): each passes in 68 / 51 / 85 %, all three together in 15 / 2 / 56 %.
+3. A partner leaves for good between races: the others go on and the opponent returns / last places / the event ends.
+4. Somebody stands still in the race: a bot takes over after two minutes / wait / those at the finish vote.
+5. Going on another day: yes with the same people / only in one sitting.

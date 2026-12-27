@@ -19,9 +19,10 @@ import { gfx, gfxChosen, gfxEnv, isMobile, setGfxForTest } from './quality';
 import { modsEnv } from './mods';
 import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
+import { startNightTool } from './nighttool';
 declare const __BUILD__: string;
 
-const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean; errors?: boolean } | null;
+const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean; errors?: boolean; tune?: boolean } | null;
 const dev = devInfo?.dev === true;
 const q = dev ? new URLSearchParams(location.search) : new URLSearchParams();
 setGfxForTest(q.get('gfx'));
@@ -165,6 +166,10 @@ async function main() {
   stats.onDeviceLost = msg => reportError('gpu-lost', msg);
   raceState(() => { const r = !!(stats.game.flags() & RACE); _err.stage = r ? 'race' : 'menu'; return r; });
   setStatus('');
+  // TOD2: the night tool, only from a server started with --tune
+  if (devInfo?.tune) void startNightTool({ canvas, memory: p.memory, ring: r.ptr, toast,
+    shot: () => new Promise((res, rej) => { const t = setTimeout(() => { stats.grab = null; rej(new Error('no frame')); }, 3000); stats.grab = (px, w, h) => { clearTimeout(t); res({ px, w, h }); }; }) })
+    .catch(e => log('[night tool] ' + (e instanceof Error ? e.message : String(e))));
   setInterval(() => {
     for (const [frame, px] of stats.shots) { stats.shots.delete(frame); void fetch('/test-shot/' + frame, { method: 'POST', body: px }); log(`[shot] frame ${frame}`); }
   }, 200);

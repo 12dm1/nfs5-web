@@ -32,35 +32,36 @@ Builds on ON2 (tournament data and code), ON1 (server), NET3, HPNET1. Correction
 35 events in `nfs5.trn` (32 visible, 3 hidden prize races), 7 opponents each, 9 to 20 parts per opponent [C]. Same file
 in the modded and clean installs. Tracks: laps none = point to point, `xN` = laps, `r` = reverse, MC = Monaco
 (Monte Carlo) circuit. "Safe" = the safe-driving bonus per race. Minutes = driving time only, **estimated** from the
-default records in `nfs5.trk` (no menus, no loading) [L].
+default records in `nfs5.trk` (no menus, no loading) [L]. Corrected 2026-12-25: the records are in 1/64 s, the first version
+of this table took them for 1/100 s and was 1.56 times too short.
 
 ### Era events (cash and progress)
 
 | id | Name | Cars allowed | Fee | Races | Race prize 1/2/3 + safe | Final prize 1/2/3 | Diff | Min |
 |---|---|---|---|---|---|---|---|---|
 | | **Classic, 1950** | | | | | | | |
-| 1 | 356 Challenge | 10 | 0 | Normandie, Cote d'Azur | 4500/3500/3000 +750 | 5000/4000/3000 | 0 | 6.6 |
-| 9 | 356 A Cup | 12 | 0 | Pyrenees, Normandie | 4750/3750/3250 +850 | 6000/5000/4000 | 0 | 6.4 |
-| 13 | 356 B Endurance | 12 (to 1600cc) | 0 | Cote d'Azur, Pyrenees, Normandie r | 4750/3750/3250 +1000 | 10000/8000/7000 | 1 | 9.1 |
-| 20 | 2000cc Challenge | 5 | 500 | Cote d'Azur, Pyrenees r, Normandie | 5000/4000/3250 +1250 | 11000/9000/8000 | 1 | 9.1 |
-| 23 | 911 Cup | 4 | 1000 | Cote d'Azur r, Pyrenees, MC3 x2 | 6000/5000/4000 +1500 | 12000/10000/9000 | 1 | 8.0 |
-| 31 | 550 A Trophy (hidden, prize car 168) | 1 | 0 | MC3 x5 | the car | | 1 | 6.8 |
+| 1 | 356 Challenge | 10 | 0 | Normandie, Cote d'Azur | 4500/3500/3000 +750 | 5000/4000/3000 | 0 | 10.3 |
+| 9 | 356 A Cup | 12 | 0 | Pyrenees, Normandie | 4750/3750/3250 +850 | 6000/5000/4000 | 0 | 10.0 |
+| 13 | 356 B Endurance | 12 (to 1600cc) | 0 | Cote d'Azur, Pyrenees, Normandie r | 4750/3750/3250 +1000 | 10000/8000/7000 | 1 | 14.2 |
+| 20 | 2000cc Challenge | 5 | 500 | Cote d'Azur, Pyrenees r, Normandie | 5000/4000/3250 +1250 | 11000/9000/8000 | 1 | 14.2 |
+| 23 | 911 Cup | 4 | 1000 | Cote d'Azur r, Pyrenees, MC3 x2 | 6000/5000/4000 +1500 | 12000/10000/9000 | 1 | 12.5 |
+| 31 | 550 A Trophy (hidden, prize car 168) | 1 | 0 | MC3 x5 | the car | | 1 | 10.6 |
 | | **Golden, 1970** | | | | | | | |
-| 2 | 914 Trophy | 3 | 3500 | Schwarzwald, Corsica | 7000/6000/5000 +1750 | 15000/11000/8000 | 1 | 4.3 |
-| 4 | Mixed Class Challenge | 10 | 4000 | Zone Ind., MC1 x2, Pyrenees | 6000/5000/4000 +1000 | 20000/16000/13000 | 1 | 6.0 |
-| 24 | 911 Non-Turbo Cup | 3 | 4500 | Cote d'Azur r, Schwarzwald, Corsica | 7500/6500/5500 +1250 | 22500/18500/15000 | 1 | 6.7 |
-| 25 | Carrera RS 2.7 Challenge | 1 | 10000 | Normandie r, MC2 x2, Zone Ind., Pyrenees r | 8000/7000/6000 +1500 | 25000/21000/18000 | 1 | 8.6 |
-| 26 | 944 Cup | 3 | 10000 | Pyrenees, Zone Ind., MC3 x2 r, Corsica r, Schwarzwald r | 8500/7500/6500 +1750 | 50000/45000/41000 | 1 | 10.5 |
-| 27 | 911 Turbo Challenge | 2 | 20000 | Normandie, Zone Ind. r, Pyrenees, Schwarzwald | 15000/12000/10000 +2000 | 60000/48000/42000 | 2 | 9.3 |
-| 32 | 935 Trophy (hidden, prize car 169) | 1 | 0 | MC2 x5 | the car | | 2 | 4.2 |
+| 2 | 914 Trophy | 3 | 3500 | Schwarzwald, Corsica | 7000/6000/5000 +1750 | 15000/11000/8000 | 1 | 6.7 |
+| 4 | Mixed Class Challenge | 10 | 4000 | Zone Ind., MC1 x2, Pyrenees | 6000/5000/4000 +1000 | 20000/16000/13000 | 1 | 9.4 |
+| 24 | 911 Non-Turbo Cup | 3 | 4500 | Cote d'Azur r, Schwarzwald, Corsica | 7500/6500/5500 +1250 | 22500/18500/15000 | 1 | 10.5 |
+| 25 | Carrera RS 2.7 Challenge | 1 | 10000 | Normandie r, MC2 x2, Zone Ind., Pyrenees r | 8000/7000/6000 +1500 | 25000/21000/18000 | 1 | 13.4 |
+| 26 | 944 Cup | 3 | 10000 | Pyrenees, Zone Ind., MC3 x2 r, Corsica r, Schwarzwald r | 8500/7500/6500 +1750 | 50000/45000/41000 | 1 | 16.4 |
+| 27 | 911 Turbo Challenge | 2 | 20000 | Normandie, Zone Ind. r, Pyrenees, Schwarzwald | 15000/12000/10000 +2000 | 60000/48000/42000 | 2 | 14.5 |
+| 32 | 935 Trophy (hidden, prize car 169) | 1 | 0 | MC2 x5 | the car | | 2 | 6.6 |
 | | **Modern, 1989** | | | | | | | |
-| 15 | Class 3 Trophy | 10 | 25000 | Auvergne, Alps | 40000/35000/31000 +5000 | 150000/120000/100000 | 2 | 4.8 |
-| 16 | Class 2 Trophy | 15 | 30000 | Autobahn, MC5 x2, Schwarzwald r | 30000/24000/21000 +3500 | 175000/140000/120000 | 1 | 5.7 |
-| 18 | Class 1 Trophy | 2 | 35000 | Zone Ind., Alps, MC4 x2, Autobahn | 30000/24000/21000 +4000 | 100000/80000/70000 | 1 | 8.0 |
-| 28 | Boxster Challenge | 2 | 40000 | Auvergne, Normandie r, Corsica r, MC1 x2 r | 25000/21000/18000 +4500 | 125000/110000/90000 | 2 | 8.2 |
-| 29 | 911 Anniversary Cup | 5 (996) | 45000 | Cote d'Azur, Zone Ind. r, Pyrenees, MC2 x2 r, Alps r | 30000/24000/21000 +5000 | 140000/120000/100000 | 2 | 9.6 |
-| 30 | 2000 911 Turbo Challenge | 1 | 50000 | Normandie, Schwarzwald, Corsica, MC3 x2 r, Autobahn r, Auvergne r | 40000/35000/31000 +7500 | 200000/175000/150000 | 2 | 12.6 |
-| 33 | GT1 Trophy (hidden, prize car 170) | 1 | 0 | MC5 x5 | the car | | 2 | 3.8 |
+| 15 | Class 3 Trophy | 10 | 25000 | Auvergne, Alps | 40000/35000/31000 +5000 | 150000/120000/100000 | 2 | 7.5 |
+| 16 | Class 2 Trophy | 15 | 30000 | Autobahn, MC5 x2, Schwarzwald r | 30000/24000/21000 +3500 | 175000/140000/120000 | 1 | 8.9 |
+| 18 | Class 1 Trophy | 2 | 35000 | Zone Ind., Alps, MC4 x2, Autobahn | 30000/24000/21000 +4000 | 100000/80000/70000 | 1 | 12.5 |
+| 28 | Boxster Challenge | 2 | 40000 | Auvergne, Normandie r, Corsica r, MC1 x2 r | 25000/21000/18000 +4500 | 125000/110000/90000 | 2 | 12.8 |
+| 29 | 911 Anniversary Cup | 5 (996) | 45000 | Cote d'Azur, Zone Ind. r, Pyrenees, MC2 x2 r, Alps r | 30000/24000/21000 +5000 | 140000/120000/100000 | 2 | 15.0 |
+| 30 | 2000 911 Turbo Challenge | 1 | 50000 | Normandie, Schwarzwald, Corsica, MC3 x2 r, Autobahn r, Auvergne r | 40000/35000/31000 +7500 | 200000/175000/150000 | 2 | 19.7 |
+| 33 | GT1 Trophy (hidden, prize car 170) | 1 | 0 | MC5 x5 | the car | | 2 | 5.9 |
 
 ### Club events (repeatable)
 
@@ -69,35 +70,35 @@ The Classic club opens in the Golden era, the Golden club in the Modern era, the
 | id | Name | Cars allowed | Fee | Races | Race prize 1/2/3 + safe | Final prize 1/2/3 | Diff | Min |
 |---|---|---|---|---|---|---|---|---|
 | | **Classic club** | | | | | | | |
-| 40 | 356 Challenge **(traffic: 8 cars, stock 4)** | 35 | 2000 | Schwarzwald, Corsica, Normandie r | 2000/1500/1400 | 20000/17000/15000 | 1 | 8.8 |
-| 41 | Over the Mountain **(rally)** | 40 | 1000 | Pyrenees, Corsica, Cote d'Azur | none | 40000/35000/31000 | 2 | 7.6 |
-| 42 | Classic 911 Cup | 4 | 2500 | MC1 x3, MC3 x3, MC2 x3 | 2400/2000/1600 | 30000/25000/22000 | 2 | 11.3 |
-| 44 | European Rally **(rally)** | 40 | 4000 | Cote d'Azur r, Normandie r, Pyrenees r, Schwarzwald r, Corsica r, Zone Ind. r | none | 100000/80000/65000 | 2 | 17.2 |
+| 40 | 356 Challenge **(traffic: 8 cars, stock 4)** | 35 | 2000 | Schwarzwald, Corsica, Normandie r | 2000/1500/1400 | 20000/17000/15000 | 1 | 13.8 |
+| 41 | Over the Mountain **(rally)** | 40 | 1000 | Pyrenees, Corsica, Cote d'Azur | none | 40000/35000/31000 | 2 | 11.9 |
+| 42 | Classic 911 Cup | 4 | 2500 | MC1 x3, MC3 x3, MC2 x3 | 2400/2000/1600 | 30000/25000/22000 | 2 | 17.7 |
+| 44 | European Rally **(rally)** | 40 | 4000 | Cote d'Azur r, Normandie r, Pyrenees r, Schwarzwald r, Corsica r, Zone Ind. r | none | 100000/80000/65000 | 2 | 26.9 |
 | | **Golden club** | | | | | | | |
-| 46 | 914 Challenge **(traffic: list)** | 3 | 3000 | Corsica, Alps, Schwarzwald | 4000/3500/3000 +1000 | 30000/25000/22000 | 1 | 7.3 |
-| 47 | 944 Trophy **(traffic: list)** | 5 | 5000 | Schwarzwald, Zone Ind., Alps | 5000/4250/3750 +1250 | 80000/70000/60000 | 1 | 7.4 |
-| 48 | Rally of Western Europe **(rally)** | 49 (pre-1980) | 38000 | Schwarzwald, Auvergne, Cote d'Azur r, Corsica, Normandie r, Autobahn, Pyrenees, Alps, Zone Ind. r | none | 400000/300000/250000 | 2 | 22.0 |
-| 49 | 911 Carrera RS 2.7 Cup | 1 | 10000 | MC4 x3, Alps r, Pyrenees r, MC2 x3 r, Corsica r, MC5 x3 r | 4000/3500/3000 +1000 | 175000/150000/125000 | 2 | 15.5 |
-| 53 | Hillclimb **(rally)** | 52 | 10000 | Normandie, Pyrenees, Alps | none | 40000/35000/32000 | 1 | 7.9 |
-| 54 | Monte Carlo | 52 | 15000 | MC1 to MC5, x5 each | 7500/6000/5000 +500 | 70000/60000/50000 | 2 | 25.0 |
+| 46 | 914 Challenge **(traffic: list)** | 3 | 3000 | Corsica, Alps, Schwarzwald | 4000/3500/3000 +1000 | 30000/25000/22000 | 1 | 11.4 |
+| 47 | 944 Trophy **(traffic: list)** | 5 | 5000 | Schwarzwald, Zone Ind., Alps | 5000/4250/3750 +1250 | 80000/70000/60000 | 1 | 11.6 |
+| 48 | Rally of Western Europe **(rally)** | 49 (pre-1980) | 38000 | Schwarzwald, Auvergne, Cote d'Azur r, Corsica, Normandie r, Autobahn, Pyrenees, Alps, Zone Ind. r | none | 400000/300000/250000 | 2 | 34.4 |
+| 49 | 911 Carrera RS 2.7 Cup | 1 | 10000 | MC4 x3, Alps r, Pyrenees r, MC2 x3 r, Corsica r, MC5 x3 r | 4000/3500/3000 +1000 | 175000/150000/125000 | 2 | 24.2 |
+| 53 | Hillclimb **(rally)** | 52 | 10000 | Normandie, Pyrenees, Alps | none | 40000/35000/32000 | 1 | 12.3 |
+| 54 | Monte Carlo | 52 | 15000 | MC1 to MC5, x5 each | 7500/6000/5000 +500 | 70000/60000/50000 | 2 | 39.1 |
 | | **Modern club** | | | | | | | |
-| 55 | AWD Challenge **(traffic: list)** | 11 | 15000 | Schwarzwald, Alps r, Pyrenees r, Auvergne | 20000/17000/15000 +2000 | 100000/90000/80000 | 2 | 8.8 |
-| 56 | Hillclimb **(rally)** | 80 (any) | 10000 | Normandie, Pyrenees, Alps | none | 90000/80000/70000 | 2 | 6.5 |
-| 57 | Monte Carlo | 80 | 20000 | MC1 to MC5, x5 each | 28000/25000/22000 +2600 | 150000/130000/110000 | 2 | 21.1 |
-| 58 | Rally of Europe **(rally)** | 80 | 25000 | Schwarzwald, Pyrenees, Cote d'Azur, Alps, Autobahn, Auvergne, Normandie, Corsica, Zone Ind. | none | 1000000/750000/650000 | 2 | 18.7 |
-| 59 | Turbo Trophy **(traffic: list)** | 8 | 20000 | Cote d'Azur r, Zone Ind., Normandie r, Corsica | 28000/25000/22000 +2600 | 200000/175000/150000 | 2 | 8.0 |
+| 55 | AWD Challenge **(traffic: list)** | 11 | 15000 | Schwarzwald, Alps r, Pyrenees r, Auvergne | 20000/17000/15000 +2000 | 100000/90000/80000 | 2 | 13.8 |
+| 56 | Hillclimb **(rally)** | 80 (any) | 10000 | Normandie, Pyrenees, Alps | none | 90000/80000/70000 | 2 | 10.2 |
+| 57 | Monte Carlo | 80 | 20000 | MC1 to MC5, x5 each | 28000/25000/22000 +2600 | 150000/130000/110000 | 2 | 33.0 |
+| 58 | Rally of Europe **(rally)** | 80 | 25000 | Schwarzwald, Pyrenees, Cote d'Azur, Alps, Autobahn, Auvergne, Normandie, Corsica, Zone Ind. | none | 1000000/750000/650000 | 2 | 29.2 |
+| 59 | Turbo Trophy **(traffic: list)** | 8 | 20000 | Cote d'Azur r, Zone Ind., Normandie r, Corsica | 28000/25000/22000 +2600 | 200000/175000/150000 | 2 | 12.5 |
 
 ### Totals (visible events)
 
 | Group | Events | Races | Minutes (est.) | Fees | All final + race wins |
 |---|---|---|---|---|---|
-| Classic era | 5 | 13 + 1 prize race | 39 | 1 500 | 124 200 |
-| Golden era | 6 | 21 + 1 | 46 | 52 000 | 414 500 |
-| Modern era | 6 | 24 + 1 | 49 | 225 000 | 1 794 500 |
-| Classic / Golden / Modern club | 4 / 6 / 5 | 15 / 29 / 25 | 45 / 85 / 63 | 9 500 / 81 000 / 90 000 | 203 200 / 898 750 / 1 903 400 |
+| Classic era | 5 | 13 + 1 prize race | 61 | 1 500 | 124 200 |
+| Golden era | 6 | 21 + 1 | 72 | 52 000 | 414 500 |
+| Modern era | 6 | 24 + 1 | 77 | 225 000 | 1 794 500 |
+| Classic / Golden / Modern club | 4 / 6 / 5 | 15 / 29 / 25 | 70 / 133 / 98 | 9 500 / 81 000 / 90 000 | 203 200 / 898 750 / 1 903 400 |
 
-So the era career alone is **17 events, 58 races, about 2 h 15 min of driving**; with clubs 32 events, 127 races, about
-5.5 h. Typical event: 2 to 5 races, 5 to 10 minutes. For co-op this is good: one tournament is one sitting.
+So the era career alone is **17 events, 58 races, about 3.5 h of driving**; with clubs 32 events, 127 races, about
+8.5 h. Typical event: 2 to 5 races, 7 to 16 minutes. For co-op this is good: one tournament is one sitting.
 
 - Ranking: points `9 - place` (8 rows), or total time in the 6 rallies (ids 41, 44, 48, 53, 56, 58) [C].
 - Cheapest allowed car: 11 000 (356) for event 1, about 12 000 for 914 events, 65 800 for 911 Turbo, 250 000 for the

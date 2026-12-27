@@ -103,15 +103,19 @@ void sub_004e06d0(CPU *restrict c){
         MR32(RACE_MODE_TABLE + 4u * RACE_MODES) = 0;
     }
     uint32_t id = MR32(c->esp + 4);
+    { void pu_daytime_name_log(CPU *c, uint32_t id); pu_daytime_name_log(c, id);
+      uint32_t pu_daytime_track_name(CPU *c, uint32_t id); const uint32_t t = pu_daytime_track_name(c, id); if (t){ c->eax = t; POP32(c->eip); return; } }
     { uint32_t pu_lobby_string_id(CPU *c, uint32_t id);   /* "24 hours" online: the joiner's laps are the race time */
       const uint32_t to = pu_lobby_string_id(c, id); if (to != id) MR32(c->esp + 4) = id = to; }
     { uint32_t pur_string(CPU *c, uint32_t id);      /* PUR-W: "hot pursuit..." (runtime/pu_pur.c) */
       uint32_t pu_demo_string(uint32_t id);            /* DEMO1 (runtime/pu_demo.c) */
       uint32_t pu_wing_string(uint32_t id);            /* PARTS1: the GT3 engine lid (runtime/pu_wing.c) */
       uint32_t pu_lobby_string(uint32_t id);           /* HPNET1: the online lobby's list (runtime/pu_lobby.c) */
+      uint32_t pu_daytime_string(uint32_t id);         /* TOD1: the time of day (runtime/pu_daytime.c) */
       uint32_t t = pur_string(c, id);
       if (!t) t = pu_demo_string(id);
       if (!t) t = pu_lobby_string(id);
+      if (!t) t = pu_daytime_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }

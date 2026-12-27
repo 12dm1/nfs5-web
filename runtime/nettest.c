@@ -298,12 +298,17 @@ static void career_apply(CPU *c, const char *m){
 int pu_lobby_control(const char *line);              /* HPNET1, runtime/pu_lobby.c */
 void pu_lobby_tick(CPU *c, double in_lobby);
 void pu_lobby_room(CPU *c, int page, uint32_t damage);
+/* the creator's page of an online game (1), a joiner's (2), a screen out of the room (-1), another one (0) */
+static int room_page(uint32_t vt){
+    return vt == VT_CREATE && cint(0xDC) == 0 ? 1 : vt == VT_JOIN ? 2 : vt == VT_MAIN || vt == VT_GAMES || vt == VT_SERVERS ? -1 : 0;
+}
+void pu_daytime_tick(CPU *c, int page);              /* TOD1, runtime/pu_daytime.c */
 static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
     char m[512];
     { static uint32_t was; static double at;          /* the online lobby has been up for ... */
       if (vt != was){ was = vt; at = now_s(); }
       pu_lobby_tick(c, vt == VT_GAMES ? now_s() - at : -1.0);
-      const int page = vt == VT_CREATE && cint(0xDC) == 0 ? 1 : vt == VT_JOIN ? 2 : vt == VT_MAIN || vt == VT_GAMES || vt == VT_SERVERS ? -1 : 0;
+      const int page = room_page(vt);
       static int last; const int same = page == last; last = page;
       pu_lobby_room(c, page, page == 1 || (page && !same) ? accessor(c, "Game.Damage", 0x005D7138u) : 0); }
     while (online_ctl_recv(m, sizeof m)){
@@ -445,6 +450,7 @@ static void online_auto(CPU *c){
     const double in = now_s() - g_auto_t;
     career_tick(c, fe, vt);
     endurance_tick(c, vt);
+    pu_daytime_tick(c, room_page(vt));
     if (g_online_req){ g_online_req = 0; auto_go(1); return; }
     switch (g_auto){
     case 1:   /* on the protocol screen (the button navigated there): Internet */
@@ -513,10 +519,64 @@ static void host_mode(CPU *c){
     else if (pm){ set_index(c, pm, row); LOG("race mode %s", m); }
 }
 
+/* picks of a test, "zMergedList.Car=gt2;OpponentCar.Car=similar;Track1.Track=snowy": list rows by part of their text (any case),
+ * in this order (the opponent modes depend on the player's car) */
+static void picks(CPU *c, const char *text, int page){
+    char spec[256]; snprintf(spec, sizeof spec, "%s", text);
+    for (char *it = strtok(spec, ";"); it; it = strtok(NULL, ";")){
+        char *eq = strchr(it, '='); if (!eq) continue; *eq = 0;
+        uint32_t nm = gstr(it), acc = call_guest(c, FIND_ACC, 1, &nm);
+        if (!acc){ LOG("picks: no %s accessor", it); continue; }
+        int n = (int)thiscall(c, acc, vfn(acc, 0x24), 0, NULL), hit = -1;
+        if (eq[1] == '#') hit = atoi(eq + 2);          /* a row by its number (Camera.1=#3: rows without a text) */
+        for (int i = 0; i < n && i < 256 && hit < 0; i++){
+            uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
+            if (!sp) continue;
+            char low[128]; const char *t = (const char*)g_mem + sp; int k = 0;
+            for (; t[k] && k < 127; k++) low[k] = (char)tolower((unsigned char)t[k]); low[k] = 0;
+            if (strstr(low, eq + 1)){ hit = i; LOG("picks: %s row %d/%d '%.40s'", it, i, n, t); }
+        }
+        if (hit >= 0){ set_index(c, acc, hit); pu_daytime_tick(c, page); }      /* the time of day follows the track */
+        else {
+            LOG("picks: %s has no '%s' in %d rows:", it, eq + 1, n);
+            for (int i = 0; i < n && i < 64; i++){ uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
+                                                   if (sp) LOG("  row %d '%.40s'", i, (const char*)g_mem + sp); }
+        }
+    }
+}
+/* NETTEST_ROOM=<picks>[|<picks of the next race>...]: the creator's settings of each race of the room */
+static void room_picks(CPU *c, int race){
+    const char *e = getenv("NETTEST_ROOM");
+    for (; e && race > 0; race--){ e = strchr(e, '|'); if (e) e++; }
+    if (!e) return;
+    char one[256]; snprintf(one, sizeof one, "%s", e);
+    char *bar = strchr(one, '|'); if (bar) *bar = 0;
+    LOG("room picks: %s", one); picks(c, one, 1);
+}
+
 /* ---- CARS2 test: NETTEST=quickrace [NETTEST_OPP=15] [NETTEST_DIFF=0..2] [NETTEST_PROFILE=name]: a single-player Quick Race
  * through the menus; the opponent count and the difficulty are set through their accessors as the combos do, then
  * PLAYGAME.  With CARLOG=<s> the race's cars show in [cars] lines. ---- */
 #define RTTI_INT 0x005CD6C8u
+/* NETTEST_TOUR="SETTYPEQUICKRACE;quickrace;location;BACK3;...": the menu screens one after another, 4 s each (pictures of them): a
+ * word in capitals is a command of the menus, "accessor=text" picks a row, the others are screens (their .lay); a log line "tour <n>: <screen> up" 1 s after each */
+static int tour(CPU *c, uint32_t fe){
+    static const char *p; static double next; static char last[64];
+    if (!p){ p = getenv("NETTEST_TOUR"); if (!p || !*p) return 0; next = now_s(); }
+    if (last[0] && now_s() > next - 3.0){ static int nth; LOG("tour %d: %s up", ++nth, last); last[0] = 0; }
+    if (now_s() < next) return 1;
+    while (*p){
+        char w[64]; int n = 0;
+        while (*p && *p != ';'){ if (n < 63) w[n++] = *p; p++; }
+        w[n] = 0; if (*p) p++;
+        if (strchr(w, '=')){ picks(c, w, 0); snprintf(last, sizeof last, "%s", w); next = now_s() + 4.0; return 1; }      /* a row of the screen that is up */
+        if (isupper((unsigned char)w[0])){ command(c, fe, w); continue; }
+        navigate(c, fe, w, 0); snprintf(last, sizeof last, "%s", w); next = now_s() + 4.0;
+        return 1;
+    }
+    LOG("tour: end"); next = 1e18;
+    return 1;
+}
 static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
     static int st; static double t0;
     const double in = now_s() - t0;
@@ -529,6 +589,7 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
           if (r >= 0) set_index(c, u, r); }
         command(c, fe, "SETNAMETHENBACK"); st = 2; t0 = now_s(); break;
     case 2:
+        if (getenv("NETTEST_TOUR") && in >= 3){ tour(c, fe); break; }
         if (vt != VT_MAIN || in < 3) break;
         /* NETTEST_HP=1: the Hot Pursuit entry of the Single Player menu (PUR-W) instead of Quick Race */
         /* NETTEST_SHOWSP=1: stay on the Single Player menu, =2 on the "24 hours" setup, =3 on its track screen (the race
@@ -562,36 +623,23 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
         /* NETTEST_PICK="zMergedList.Car=gt2;OpponentCar.Car=similar;Track1.Track=snowy": list rows by part of their text
          * (any case), in this order (the opponent modes depend on the player's car) */
         if (getenv("NETTEST_PICK")){
-            char spec[256]; snprintf(spec, sizeof spec, "%s", getenv("NETTEST_PICK"));
-            for (char *it = strtok(spec, ";"); it; it = strtok(NULL, ";")){
-                char *eq = strchr(it, '='); if (!eq) continue; *eq = 0;
-                uint32_t nm = gstr(it), acc = call_guest(c, FIND_ACC, 1, &nm);
-                if (!acc){ LOG("quickrace: no %s accessor", it); continue; }
-                int n = (int)thiscall(c, acc, vfn(acc, 0x24), 0, NULL), hit = -1;
-                if (eq[1] == '#') hit = atoi(eq + 2);          /* a row by its number (Camera.1=#3: rows without a text) */
-                for (int i = 0; i < n && i < 256 && hit < 0; i++){
-                    uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
-                    if (!sp) continue;
-                    char low[128]; const char *t = (const char*)g_mem + sp; int k = 0;
-                    for (; t[k] && k < 127; k++) low[k] = (char)tolower((unsigned char)t[k]); low[k] = 0;
-                    if (strstr(low, eq + 1)){ hit = i; LOG("quickrace: %s row %d/%d '%.40s'", it, i, n, t); }
-                }
-                if (hit >= 0) set_index(c, acc, hit);
-                else {
-                    LOG("quickrace: %s has no '%s' in %d rows:", it, eq + 1, n);
-                    for (int i = 0; i < n && i < 64; i++){ uint32_t ia = (uint32_t)i, sp = thiscall(c, acc, vfn(acc, 0x30), 1, &ia);
-                                                           if (sp) LOG("  row %d '%.40s'", i, (const char*)g_mem + sp); }
-                }
-            }
+            picks(c, getenv("NETTEST_PICK"), 0);
         }
-        command(c, fe, "PLAYGAME"); LOG("quickrace: PLAYGAME"); st = 4; break; }
+        command(c, fe, "PLAYGAME"); LOG("quickrace: PLAYGAME"); st = 4; t0 = now_s(); break; }
     case 98:  /* NETTEST_SHOWSP=3: the track screen of the "24 hours" setup */
         if (in < 2) break;
         navigate(c, fe, "location", 0); st = 99; break;
     case 4:   /* back in the menus after the race */
-        if (vt && MR32(SIMTICK) > 640){ LOG("quickrace: frontend again (screen vt %08x), sim tick %u", vt, MR32(SIMTICK)); st = 5; t0 = now_s(); }
+        if (vt && in > 12.0 && MR32(SIMTICK) > 640){       /* a race of over 10 s; not the last one's tick, before this one is loaded */
+            LOG("quickrace: frontend again (screen vt %08x), sim tick %u", vt, MR32(SIMTICK)); st = 5; t0 = now_s(); }
         break;
     case 5:   /* NETTEST_AGAIN=<n>: n more races from the menu the race came back to */
+        /* NETTEST_AFTER=<screen>: the menus' screen to open 2 s after every race (pictures of the menus after a race) */
+        { static int went, n; const char *e = getenv("NETTEST_AFTER");
+          if (e && *e){
+              if (in > 2.0 && !went){ went = 1; n++; command(c, fe, "SETTYPEQUICKRACE"); navigate(c, fe, e, 0); LOG("quickrace: after race %d on '%s'", n, e); }
+              if (in < 9.0) break;
+              went = 0; } }
         { static int again = -1; if (again < 0){ const char *e = getenv("NETTEST_AGAIN"); again = e ? atoi(e) : 0; }
           /* NETTEST_PICK2: the next races' picks (the quick race screen again: state 3 sets them and plays) */
           if (again > 0 && vt && now_s() - t0 > 4.0){
@@ -603,7 +651,7 @@ static void qr_tick(CPU *c, uint32_t fe, uint32_t vt){
                   setenv("NETTEST_PICK", getenv("NETTEST_PICK2"), 1);
 #endif
                    st = 3; t0 = now_s() - 5.0; }
-              else { command(c, fe, "PLAYGAME"); st = 4; } } }
+              else { command(c, fe, "PLAYGAME"); st = 4; t0 = now_s(); } } }
         break;
     }
 }
@@ -618,7 +666,7 @@ static void fe_tick(CPU *c){
     if (g_role == 3){ qr_tick(c, fe, vt); g_busy = 0; return; }
     if (g_online && online_tick(c, fe, vt)){ g_busy = 0; return; }
     if (g_role == 1){
-        if (phase == 0 && vt == VT_CREATE && slot >= 0){ phase = 1; since = t; LOG("create screen, slot %d", slot); if (g_online) host_mode(c); net_car(c); }
+        if (phase == 0 && vt == VT_CREATE && slot >= 0){ phase = 1; since = t; LOG("create screen, slot %d", slot); if (g_online) host_mode(c); net_car(c); room_picks(c, 0); }
         /* NETTEST_MODE_BACK=<m>: 2 s on the create screen, the MODE row goes to m (tests: the 24 hours list gives way to
          * the whole one, LM2) */
         { static int back; const char *e = getenv("NETTEST_MODE_BACK");
@@ -638,7 +686,7 @@ static void fe_tick(CPU *c){
         if (again < 0){ const char *e = getenv("NETTEST_AGAIN"); again = e ? atoi(e) : 0; }
         if (phase == 2 && vt == VT_CREATE && MR32(SIMTICK) > 64 && MR32(SIMTICK) != raced && (g_dir[0] || again > 0)){
             if (!g_dir[0]) again--;
-            raced = MR32(SIMTICK); phase = 1; since = t + 5.0; all_since = 0; LOG("back on the create screen: next race (%s)", g_dir); }
+            raced = MR32(SIMTICK); phase = 1; since = t + 5.0; all_since = 0; { static int nth; room_picks(c, ++nth); } LOG("back on the create screen: next race (%s)", g_dir); }
     } else {
         if (phase == 0 && vt == VT_JOIN && slot >= 0 && cbyte(0xBC)){ phase = 1; since = t; LOG("join screen, slot %d", slot); net_car(c); }
         if (phase == 1 && t - since > 3.0 && slot >= 0 && slot < 8 && cbyte(0xBC)){
@@ -772,7 +820,11 @@ void nettest_hook(CPU *c, uint32_t ip){
         LOG("mouse mode %u cursor %d,%d window %d,%d", MR32(0x005DE758u), (int)MR32(0x0069E07Cu), (int)MR32(0x0069E080u),
             (int)MR32(0x006A6448u), (int)MR32(0x006A6444u)); }
     if (!g_role || (g_online && getenv("NETTEST_UI"))){ if (ip == 0x4D2B80u && !g_busy){ g_busy = 1; online_auto(c); g_busy = 0; } if (!g_role) return; }
-    if (ip == 0x4D2B80u){ if (!g_busy){ g_busy = 1; duration_tick(c); g_busy = 0; } fe_tick(c); }   /* tests: LM2's race time row too */
+    if (ip == 0x4D2B80u){                                /* tests: LM2's race time row and TOD1's too */
+        if (!g_busy){ const uint32_t obj = c->ecx ? MR32(c->ecx + 0xE0u) : 0;
+                      g_busy = 1; duration_tick(c); if (!(g_online && getenv("NETTEST_UI"))) pu_daytime_tick(c, room_page(obj ? MR32(obj) : 0)); g_busy = 0; }
+        fe_tick(c);
+    }
     /* the joiner connects at game start and again when the frontend starts (the second
      * hung it): cmp ecx,ebx / je at 004D3D00 taken = no second join */
     else if (ip == 0x4D3D00u && g_role == 2){ c->ecx = c->ebx; LOG("frontend's second join skipped"); }

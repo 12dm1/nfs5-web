@@ -1,0 +1,13 @@
+# TOD2 the night of farmland (runtime/pu_nlook.c)
+sky 10
+skyhue 0.7
+hills 7
+clouds 0.6
+cloudlight 5.4
+wind 2.25
+ground 0.5
+things 0.6
+lamps 1.25
+hue 2
+road 0.5
+car 0.2

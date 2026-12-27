@@ -210,6 +210,7 @@ void sub_004b4b80(CPU *restrict c){
     const uint32_t comms = MR32(COMMS);
     if (!rec) return;
     const uint32_t id = MR32(rec), slot = MR32(rec + 4), v = MR32(rec + 8);
+    if (id == 0x1Fu && comms && MR8(comms + 0xBC)){ void pu_daytime_record(uint32_t); pu_daytime_record(slot); return; }   /* TOD1: [id][row] */
     if (slot >= 8) return;
     /* the race build: every player sends its car again with its dense race index in the slot field.  (The build itself applies this
      * PC's own list first, 004B4DFE, with the opponents of the last single player race in it: those are nobody's cars here.) */

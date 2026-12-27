@@ -17,18 +17,18 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const PORT = +arg('port', 8137), SECONDS = +arg('seconds', 90), URLPATH = arg('url', '/?log=1&nocloud=1');
-const UNTIL = arg('until', '') ? new RegExp(arg('until', '')) : null;
+const UNTIL = arg('until', '') ? new RegExp(arg('until', '')) : null; let untilN = +arg('until-n', 1);      // --until-n <n>: the n-th line that matches
 const GREP = new RegExp(arg('grep', 'TRAP|MESSAGEBOX|page error|pageerror|\\[gpu\\] (error|shader)|\\[glass|\\[camera|\\[fps\\]|quickrace'));
 const logFile = arg('log', '') ? fs.createWriteStream(arg('log', '')) : null;
 let done = null; const finished = new Promise(r => { done = r; });
 const t0 = Date.now();
 let pressKeys = null;
-const REACTS = arg('react', '').split(';;').filter(Boolean).map(r => { const [re, keys] = r.split('|'); return { re: new RegExp(re), keys }; });
+const REACTS = arg('react', '').split(';;').filter(Boolean).map(r => { const i = r.lastIndexOf('|'), re = r.slice(0, i), keys = r.slice(i + 1); return { re: new RegExp(re), keys }; });
 const onLine = (line) => {
   logFile?.write(line + '\n');
   for (const r of REACTS) if (r.re && pressKeys && r.re.test(line)) { r.re = null; logFile?.write('[race_look] react: ' + r.keys + '\n'); pressKeys(r.keys); }
   if (GREP.test(line)) console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}] ${line.slice(0, 260)}`);
-  if (UNTIL && UNTIL.test(line)) { console.log('[race_look] --until matched'); done(); }
+  if (UNTIL && UNTIL.test(line) && --untilN === 0) { console.log('[race_look] --until matched'); done(); }
 };
 const srv = spawn(process.execPath, [path.join(HERE, '../server.mjs'), '--port', String(PORT), ...arg('server-args', '').split(' ').filter(Boolean)],
   { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -85,6 +85,8 @@ try {
         if (key === 'SHOT') await page.evaluate(() => { globalThis.stats.shotNext = true; }).catch(() => {});
         // PAGESHOT: the whole page as the browser shows it (overlays included) to out/web/page_<ms>.png
         else if (key === 'PAGESHOT') await page.screenshot({ path: `out/web/page_${Date.now()}.png` }).catch(e => onLine('[race_look] pageshot ' + e.message));
+        // CLICK@<x>@<y> in the menus' 640x480
+        else if (key.startsWith('CLICK@')) { const [, x, y] = key.split('@').map(Number), b = await page.locator('canvas').boundingBox(); await page.mouse.click(b.x + x / 640 * b.width, b.y + y / 480 * b.height, { delay: 300 }).catch(() => {}); }
         // <Key>~<ms>: held that long (throttle, hand brake)
         else if (key.includes('~')) { const [kk, ms] = key.split('~'); await page.keyboard.down(kk).catch(() => {}); await new Promise(r => setTimeout(r, +ms)); await page.keyboard.up(kk).catch(() => {}); }
         else await page.keyboard.press(key, { delay: 150 }).catch(() => {});

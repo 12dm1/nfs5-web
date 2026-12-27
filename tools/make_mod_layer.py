@@ -21,6 +21,9 @@ day sidecar (tools/day_colours.py + day_textures.py: Monte Carlo) is checked aga
 default M:/Games/nfs5_clean; RefPack unpacked), and the folder's GameData/Track/Sky/<track>_day.bin / .fsh (tools/day_sky.py:
 the day sky with the track's horizon ring and a day backdrop; a clear day only: a rainy day keeps the track's own sky)
 go into the layer's Sky folder.
+TOD1: the night sidecars of the stock day tracks (tools/stock_night.py: Autobahn, Alps ...) lie in the same folder, checked
+against the clean install's CRPs too.
+TOD2: tools/night_look/<track>.nlk, the values of each night tuned with the night tool, go next to the tracks.
 
 The PC wrapper repoints the game at nfs5ext.trk, trackext.viv and zzzwzzz_mod.viv; here they simply take the stock names."""
 import argparse, os, re, shutil
@@ -203,6 +206,17 @@ def add_night(night, out, pc=None):
         print('%d day sky files (NIGHT4) from %s' % (len(days), sky))
     return n
 
+def add_looks(src, out):
+    """TOD2: the look of a track's night (runtime/pu_nlook.c), the values tuned with the night tool"""
+    n = 0
+    for f in sorted(os.listdir(src)):
+        if re.match(r'^[a-z0-9_-]+\.nlk$', f):
+            dst = os.path.join(out, 'GameData/Track', f)                      # a copy, no link into the repo
+            if os.path.exists(dst): os.remove(dst)
+            shutil.copyfile(os.path.join(src, f), dst); n += 1
+    print('%d night looks (TOD2) from %s' % (n, src))
+    return n
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pc', required=True, help='the PC mod install')
@@ -210,6 +224,7 @@ def main():
     ap.add_argument('--extra', action='append', default=[], help='converter output folder to lay over (repeatable)')
     ap.add_argument('--art', action='append', default=[], help='convert_track.py --art-only output: TrackArt over the PC one')
     ap.add_argument('--extra-name', action='append', default=[], help='display name of each --extra track, in order')
+    ap.add_argument('--looks', help='the nights\' values (*.nlk, web/server.mjs --tune <folder>); default tools/night_look')
     ap.add_argument('--night', help='tools/night_colours.py output (<dir>/GameData/Track/*.ncl); default '
                     '<nfs5-track-tools>/work/build/night when it exists')
     ap.add_argument('--no-night', action='store_true', help='no night colour sidecars')
@@ -250,6 +265,7 @@ def main():
         n += add_night(night, a.out, a.pc)
     elif not a.no_night:
         print('note: no night colours (%s): the "24 hours" night stays a plain dimming' % night)
+    n += add_looks(a.looks or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'night_look'), a.out)
     # PARTS1: the parts shop and car setup pages with the car preview (made from the install's stock layouts)
     import sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import parts_layouts
@@ -260,6 +276,9 @@ def main():
     # the online room's pages: the damage setting on the room's own page
     import lobby_layouts
     n += len(lobby_layouts.build(a.pc, a.out))
+    # TOD1: the time of day on the track screens
+    import daytime_layouts
+    n += len(daytime_layouts.build(a.pc, a.out))
     print(f'{len(keys)} tracks, {n} files, {size / 1e6:.0f} MB -> {a.out}')
     print(' '.join(keys))
 

@@ -67,6 +67,7 @@ fn oldHeadOn() -> bool { return u.hu.w > 0.0 && dot(u.hf.xyz, u.hf.xyz) < 0.5; }
   return o;
 }
 // LM1 day/night (runtime/pu_lemans.c -> r_web.c r_daylight): x1.xyz = the light of the hour on this draw (world or sky), x1.w = on
+// TOD2: x1.w = also the alpha of a cloud draw (1 = as it is)
 fn dayl() -> vec3f { return select(vec3f(1.0), u.x1.xyz, u.x1.w > 0.0); }
 fn fog(rgb: vec3f, q: f32) -> vec3f {
   if (u.fogColor.w <= 0.0) { return rgb; }
@@ -118,7 +119,7 @@ fn shade_(i: VO, cov: bool) -> vec4f {
   // 1 - the night (x0.w), lit as the texture; the texture's own alpha stays
   if (u.x0.w > 0.0) { let dm = textureSampleBias(paintTx, sm, uv, u.lodBias); t = vec4f(mix(t.rgb, dm.rgb, u.x0.w), t.a); }
   var r = t * i.color;
-  r = vec4f(r.rgb * dayl(), r.a);
+  r = vec4f(r.rgb * dayl(), select(r.a, min(r.a * u.x1.w, 1.0), u.x1.w > 0.0));
   if (dot(u.hf.xyz, u.hf.xyz) > 0.5) { r = vec4f(r.rgb + t.rgb * headlight(i), r.a); }
   else if (oldHeadOn()) { r = vec4f(min(r.rgb + t.rgb * i.nrm.x / i.uvq.z, max(r.rgb, t.rgb)), r.a); }      // the vertex colour stops at white
   // NIGHT3: a converted NFS4 track's lit windows (runtime/web/r_web.c night windows): the wall's window map in paintTx (the lit
@@ -732,7 +733,7 @@ function fitTarget(lw: number, lh: number, scale: number): [number, number] {
   return [Math.max(2, Math.round(h * aspect / 2) * 2), h];
 }
 
-export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; shotVideo: boolean; onDeviceLost: ((msg: string) => void) | null; }
+export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; /** TOD2: the next frame, once */ grab: ((px: ArrayBuffer, w: number, h: number) => void) | null; shotVideo: boolean; onDeviceLost: ((msg: string) => void) | null; }
 
 export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = [], gpuLoad = 0, glare = true) {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU');
@@ -1035,14 +1036,14 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   };
 
   const sab = memory.buffer as unknown as SharedArrayBuffer;
-  const ring = new Int32Array(sab, ptr, 6 + 3 * 8 + 2 + 3 + 4 + 1);
+  const ring = new Int32Array(sab, ptr, 6 + 3 * 8 + 2 + 3 + 4 + 1 + 1);
   const segCount = ring[1];
   let nextSeg = 0;
   const stats: RendererStats = { jsSum: 0, jsMax: 0, gapMax: 0, slow: 0, submitMax: 0, frames: 0, segments: 0, draws: 0, lastDraws: 0, lastVerts: 0, textures: 0, timer,
     gaps: new Uint32Array(200), jsAll: 0, setScale: s => { scale = s; refit = true; },
     game: { display: us => { ring[39] = us; }, flags: () => Atomics.load(ring, 34), frames: () => ring[32], workUs: () => ring[33],
             track: () => { let t = ''; for (let i = 0; i < 16; i++) { const c = ring[35 + (i >> 2)] >> (i & 3) * 8 & 255; if (!c) break; t += String.fromCharCode(c); } return t.replace(/[^\w-]/g, ''); } },
-    adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, shotVideo: new URLSearchParams(location.search).has('shotvideo'),
+    adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, grab: null, shotVideo: new URLSearchParams(location.search).has('shotvideo'),
     onDeviceLost: null };
   onDeviceLost = msg => stats.onDeviceLost?.(msg);
   const shotSet = new Set(wantShots);
@@ -1230,7 +1231,8 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
       const out = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], timestampWrites: timer?.pass('present') });
       out.setPipeline(presentPipe); out.setBindGroup(0, bloomNow ? bloomGroups!.show : presentGroup); out.draw(3); out.end();
       glowClear = true;
-      if (shotSet.has(frame) || stats.shotNext) {
+      if (shotSet.has(frame) || stats.shotNext || stats.grab) {
+        const grab = stats.shotNext || shotSet.has(frame) ? null : stats.grab; if (grab) stats.grab = null;
         stats.shotNext = false;
         const sw = W, sh = H, row = ((sw * 4 + 255) >> 8) << 8;
         const rb = device.createBuffer({ size: row * sh, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -1239,7 +1241,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
           await rb.mapAsync(GPUMapMode.READ);
           const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(sw * sh * 4);
           for (let y = 0; y < sh; y++) px.set(src.subarray(y * row, y * row + sw * 4), y * sw * 4);
-          stats.shots.set(frame, px.buffer); rb.destroy();
+          if (grab) grab(px.buffer, sw, sh); else stats.shots.set(frame, px.buffer); rb.destroy();
         });
       }
     }

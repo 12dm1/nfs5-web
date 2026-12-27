@@ -516,6 +516,7 @@ const RACE_MODE_CAREER = 2;
 const RACE_MODE_PURSUIT = 3;
 const RACE_MODE_24H = 4;         // LM2: the 10-minute endurance with day and night (runtime/pu_lemans.c)
 const SETUP_RACE_MODE = 0x14;
+const SETUP_TIME_OF_DAY = 0x1f;   // the row of Track1.TimeOfDay: 0 day, 1 night (runtime/pu_daytime.c)
 const RACE_MODES = ['PvP', 'PvE', 'career', 'hot pursuit', '24 hours'];
 const CHAT_HISTORY = 10;
 const chatHistory = [];                 // { from, fromId, name, text } of lobby "to all" lines
@@ -647,6 +648,7 @@ function onAppMessage(c, data) {
           // a car picked while others still raced is stored only
           if (other || !had || !had.bytes.equals(r.bytes)) { if (within(c, 'car')) syncBots(g); else g.botsDue = true; }     // else: tick()
         }
+        if (r.key === String(SETUP_TIME_OF_DAY) && !(had && had.bytes.equals(r.bytes))) broadcastGame(g);
         if (r.key === String(SETUP_RACE_MODE) && r.bytes.length >= 8) {
           const v = r.bytes.readUInt32LE(4);
           if (g.raceMode !== v) {
@@ -994,6 +996,9 @@ function gameEntry(g) {             // 0048BAA0: [B4][u24 id][0x4C record], play
   rec[0x35] = g.raceMode >= 0 && g.raceMode < RACE_MODES.length ? g.raceMode : 0;
   // +0x37 (unused by the game): 1 = a race runs; the browser's list says so and JOIN tells to wait (runtime/pu_lobby.c)
   rec[0x37] = g.racing ? 1 : 0;
+  // +0x36 (unused by the game, too): the time of day behind the track's name, 1 day, 2 night, 0 unknown (runtime/pu_daytime.c)
+  const time = g.setup.get(String(SETUP_TIME_OF_DAY));
+  rec[0x36] = time && time.bytes.length >= 8 && time.bytes.readUInt32LE(4) < 2 ? 1 + time.bytes.readUInt32LE(4) : 0;
   return Buffer.concat([Buffer.from([0xb4]), u24(g.id), rec]);
 }
 

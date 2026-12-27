@@ -9,6 +9,7 @@
  * The protocol is web/src/gpu/proto.ts. */
 #include "../cpu.h"
 #include "../pu_cars.h"
+#include "../pu_nlook.h"
 #include "host_abi.h"
 #include "../../renderer/dx11z/thrash_api.h"
 #include <stdint.h>
@@ -47,6 +48,7 @@ typedef struct {
     volatile uint32_t perf_frames, perf_work_us, perf_flags;
     char perf_track[16];
     volatile int32_t display_us;            /* the page: the display's frame, us (0: not known yet) */
+    uint32_t look;                          /* TOD2: the night tool's values (runtime/pu_nlook.c, web/src/nighttool.ts) */
 } Ring;
 static Ring g_ring;
 static Seg *g_cur;
@@ -324,6 +326,76 @@ void r_night_track(float k, const float *rgb){
     if (rgb) memcpy(g_nt_rgb, rgb, sizeof g_nt_rgb);
 }
 static int g_hud_w0;
+/* TOD2, the night tool's values (runtime/pu_nlook.c) on a draw: the sky pass by its layer (0045D470: 2 the backdrop's ring, 1 a dome,
+ * whose first texture is the sky's own colours, the others its clouds), the cars, the fog. All 1 = the draw as it was.
+ * g_sky_flash: the dome's draws are a lightning's patch alone (pu_nlook.c), added, in that light and not the night's */
+static int g_sky_kind, g_sky_base = -1;
+static int g_star_draw;                                     /* sky_stars: its draws are nobody's layer */
+void r_sky_layer(int kind){ g_sky_kind = kind; }
+static float g_sky_flash;
+void r_sky_flash(float k){ g_sky_flash = k; }
+static float g_look_cam[22]; static long g_look_cam_at = -10, g_look_sky_at = -10;
+int r_look_camera(float *o){ if (g_frames - g_look_cam_at > 3) return 0; memcpy(o, g_look_cam, sizeof g_look_cam); return 1; }
+static struct { long frame; int on; float car, sky, hue, hills, clouds, cloudlight, fog, foglight; } g_lk = { .frame = -1 };
+static void look_apply(float *u, const DrawState *d, int nt_car){
+    if (g_star_draw) return;
+    if (g_lk.frame != g_frames){
+        g_lk.frame = g_frames;
+        g_lk.car = pu_look(NL_CAR); g_lk.sky = pu_look(NL_SKY); g_lk.hue = pu_look(NL_SKYHUE); g_lk.hills = pu_look(NL_HILLS);
+        g_lk.clouds = pu_look(NL_CLOUDS); g_lk.cloudlight = pu_look(NL_CLOUDLIGHT); g_lk.fog = pu_look(NL_FOG);
+        g_lk.foglight = pu_look(NL_FOGLIGHT);
+        g_lk.on = g_lk.car != 1.0f || g_lk.sky != 1.0f || g_lk.hue != 1.0f || g_lk.hills != 1.0f || g_lk.clouds != 1.0f || g_lk.cloudlight != 1.0f ||
+                  g_lk.fog != 1.0f || g_lk.foglight != 1.0f;
+    }
+    const int sky = d->zcmp == 7;
+    if (!sky) g_sky_base = -1;
+    else if (g_sky_kind == 1 && g_sky_base < 0) g_sky_base = d->tex;
+    /* the race view's camera, for the tool's marks: its sky is a frame's first (drawn about the origin), the place comes with the track's next draw */
+    if (sky && g_sky_kind && !g_cap) g_look_sky_at = g_frames;
+    if (!sky && !d->paint && !g_cap && g_look_sky_at == g_frames && g_look_cam_at != g_frames){
+        float c[UNI]; memset(c, 0, sizeof c); paint_uniform(c);
+        const uint32_t engine = MR32(0x00628130u), view = engine ? MR32(engine + 0x10) : 0;
+        if (view && c[28] != 0.0f){
+            memcpy(g_look_cam, g_mem + view + 0x10C, 12);
+            for (int k = 0; k < 3; k++){ g_look_cam[3 + k] = c[16 + k]; g_look_cam[6 + k] = c[20 + k]; g_look_cam[9 + k] = c[24 + k]; }
+            memcpy(g_look_cam + 12, c + 28, 32); g_look_cam[20] = (float)g_lw; g_look_cam[21] = (float)g_lh;
+            g_look_cam_at = g_frames;
+        }
+    }
+    { static int lg = -1; static long at; if (lg < 0){ const char *e = getenv("LOOKLOG"); lg = e ? atoi(e) : 0; }      /* LOOKLOG=<frame>: that race frame's sky draws */
+      if (lg && sky && (at || g_sky_kind) && g_frames >= lg && (!at || at == g_frames)){ at = g_frames;
+          fprintf(stderr, "[look] sky draw: layer %d blend %d zwrite %d tex %d (%dx%d) cap %d light %.2f %.2f %.2f %.0f fog %.0f %.5f x%.2f colour %.2f %.2f %.2f\n", g_sky_kind, d->blend, d->zwrite, d->tex,
+                  d->tex > 0 ? g_tex[d->tex - 1].w : 0, d->tex > 0 ? g_tex[d->tex - 1].h : 0, g_cap | g_cap_sun << 1, u[44], u[45], u[46], u[47], u[7], u[8], u[9], u[4], u[5], u[6]); } }
+    if (sky && g_sky_kind == 1 && g_sky_flash > 0.0f){
+        u[44] = u[45] = u[46] = g_sky_flash; u[47] = d->tex == g_sky_base ? 1.0f : g_lk.clouds > 1e-3f ? g_lk.clouds : 1e-3f;
+        u[4] = u[5] = u[6] = 0.0f; u[12] = u[13] = u[14] = 0.0f;       /* the fog dims it and adds nothing; no lamp's gain in the cars' cube */
+        return;
+    }
+    if (!g_lk.on || g_cap_sun || g_precip) return;
+    /* the same depth test, but no layer of the sky: a picture on the screen (the loading map after a night took the sky's light: Normandie's
+     * is 10, user 2026-12-26 "it breaks, sometimes the HUD too") */
+    if (sky && !g_sky_kind) return;
+    float m = 1.0f, alpha = 1.0f;
+    if (sky){
+        const int cloud = g_sky_kind == 1 && d->tex != g_sky_base;
+        m = g_sky_kind == 2 ? g_lk.hills : cloud ? g_lk.cloudlight : g_lk.sky;
+        if (cloud) alpha = g_lk.clouds > 1e-3f ? g_lk.clouds : 1e-3f;
+    } else if (d->blend == 1) return;
+    else if (!nt_car && d->paint) m = g_lk.car;      /* nt_car: its light has them (pu_night.c slice_light) */
+    const int on = u[47] > 0.0f;
+    float L[3], N[3];
+    for (int j = 0; j < 3; j++){ L[j] = on ? u[44 + j] : 1.0f; N[j] = L[j] * m; }
+    if (sky && g_sky_kind != 2 && g_lk.hue != 1.0f){ const float g = 0.299f * N[0] + 0.587f * N[1] + 0.114f * N[2]; for (int j = 0; j < 3; j++){ N[j] = g + (N[j] - g) * g_lk.hue; if (N[j] < 0.0f) N[j] = 0.0f; } }
+    for (int j = 0; j < 3; j++) u[44 + j] = N[j];
+    u[47] = alpha;
+    if (u[7] > 0.0f){                /* the fog keeps the hour's light (the shader tints it by the draw's) and has its own values */
+        for (int j = 0; j < 3; j++) u[4 + j] *= L[j] * g_lk.foglight / (N[j] > 1e-3f ? N[j] : 1e-3f);
+        if (g_lk.fog != 1.0f && !(sky && u[8] >= 63.0f)){
+            const float was = 1.0f - expf(-u[8] * 262144.0f / 5.0f), dens = u[8] * g_lk.fog, now = 1.0f - expf(-dens * 262144.0f / 5.0f);
+            u[9] = now > 1e-6f ? u[9] * was / now : 0.0f; u[8] = dens;
+        } else if (g_lk.fog != 1.0f){ u[9] *= g_lk.fog; if (u[9] > 1.0f) u[9] = 1.0f; }
+    }
+}
 static void emit_state(const DrawState *d){
     /* a change of anything closes the running draw */
     uint32_t pipe = (uint32_t)d->blend | (uint32_t)d->zcmp << 3 | (uint32_t)d->zwrite << 6 | (uint32_t)d->cull << 7 |
@@ -409,6 +481,7 @@ static void emit_state(const DrawState *d){
      * the track's draws; the fog keeps the light of the hour (user 2026-12-15, Durham Road at night: the fog glowed grey) */
     if (g_dl_on && g_race && !g_hud_w0 && !g_cap_sun && d->zcmp != 7 && d->blend != 1 && g_nt_k > 0.0f && (!d->paint || nt_car))
         for (int j = 0; j < 3; j++) u[4 + j] *= g_dl_world[j] / (u[44 + j] > 1e-3f ? u[44 + j] : 1e-3f);
+    if (g_race && !g_hud_w0) look_apply(u, d, nt_car);
     /* NIGHT3: the windows' k (x0.y) and gain (x0.z); NIGHT4: a night track's day texture by 1 - k (x0.w); renderer.ts shade_ */
     if (!d->paint && (d->paint_tex & 0x40000000)){
         if (d->nwmode == 1) u[43] = 1.0f - g_nt_k;
@@ -656,6 +729,7 @@ static int cube_off(void){ static int v = -1; if (v < 0){ const char *e = getenv
 static void game_state(DrawState *d, int topo){
     if (g_paint_on < 0){ const char *e = getenv("PAINT"); g_paint_on = !(e && *e == '0'); }
     d->blend = g_blend; d->zcmp = g_zcmp; d->zwrite = g_zwrite; d->cull = g_cull; d->topo = topo; d->colorwrite = 1;
+    if (g_sky_flash > 0.0f && g_sky_kind == 1) d->blend = 1;
     d->tex = tan_substitute(g_bound); d->filter = g_filter; d->cs = g_clamp_s; d->ct = g_clamp_t; d->mips = g_race ? 1 : 0;
     d->alpharef = g_alpharef; d->fogon = g_fogon ? 1.0f : 0.0f; d->depthbias = g_depthbias;
     if (d->filter == 0 && !g_race) d->filter = 1;            /* point_filter=2: honoured only in the race (G7) */
@@ -712,6 +786,102 @@ static void hud_groups(void){
         for (int i = a; i < b; i++) g_hp_dx[order[i]] = dx;
         a = b;
     }
+}
+/* TOD2 (user 2026-12-26: "can we add stars too, with a slider"): a fixed sky of stars, 0 = none (the default). A dome comes in pieces, each its
+ * own colours and then its clouds, so the stars lying in a piece's triangles are drawn right after its colours: its clouds, the backdrop
+ * and the track cover them. Many faint ones and few bright ones, some along a band (the Milky Way), fading into the haze above the
+ * horizon; a higher value makes them brighter and lifts more of the faint ones out of the dark. A star is four triangles, bright in
+ * the middle and nothing at the corners: additive, no fog, at the far depth, as r_fx_streaks. Not in a cube face. */
+#define STARS 3000
+static struct { float d[3], f; uint8_t c[3]; } g_star[STARS];
+static struct { float x, y, r; uint32_t color; } g_star_at[STARS];
+static float star_rnd(uint32_t *s){ *s = *s * 1664525u + 1013904223u; return (float)(*s >> 8) / 16777216.0f; }
+static void stars_make(void){
+    uint32_t s = 19990307u;
+    static const uint8_t tint[5][3] = { { 255, 255, 255 }, { 205, 222, 255 }, { 226, 236, 255 }, { 255, 244, 224 }, { 255, 222, 186 } };
+    for (int i = 0; i < STARS; ){
+        const float a = 6.2831853f * star_rnd(&s);
+        float d[3];
+        if (i > 150 && star_rnd(&s) < 0.35f){                /* the band: a great circle leaning over the sky, 8 degrees wide */
+            const float h = 0.14f * (star_rnd(&s) + star_rnd(&s) + star_rnd(&s) - 1.5f) * 2.0f, ca = cosf(a), sa = sinf(a);
+            const float A[3] = { 0.80f, 0.0f, 0.60f }, B[3] = { -0.42f, 0.714f, 0.56f }, N[3] = { -0.4284f, -0.70f, 0.5712f };
+            for (int k = 0; k < 3; k++) d[k] = A[k] * ca + B[k] * sa + N[k] * h;
+            const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            for (int k = 0; k < 3; k++) d[k] /= l;
+        } else {
+            const float y = star_rnd(&s), q = sqrtf(1.0f - y * y);
+            d[0] = q * cosf(a); d[1] = y; d[2] = q * sinf(a);
+        }
+        const int t = (int)(star_rnd(&s) * 5.0f);
+        if (d[1] < 0.03f) continue;
+        memcpy(g_star[i].d, d, sizeof d);
+        g_star[i].f = powf((float)(i + 6) / 14.0f, -0.36f);  /* 1.36 the brightest, 0.49 the 100th, 0.21 the 1000th, 0.14 the last */
+        const float haze = d[1] < 0.30f ? (d[1] - 0.03f) / 0.27f : 1.0f;
+        g_star[i].f *= haze * (2.0f - haze);
+        memcpy(g_star[i].c, tint[t > 4 ? 4 : t], 3);
+        i++;
+    }
+}
+static void sky_stars(const DV *v, int n){
+    static long frame = -1; static uint8_t key[0x30]; static int count; static float had;
+    const float k = pu_look(NL_STARS);
+    if (!(k > 0.0f) || n < 3) return;
+    const uint32_t engine = MR32(0x00628130u), view = engine ? MR32(engine + 0x10) : 0;
+    if (!view) return;
+    if (frame != g_frames || had != k || memcmp(key, g_mem + view + 0xE8, sizeof key)){       /* this view's stars on the screen */
+        frame = g_frames; had = k; memcpy(key, g_mem + view + 0xE8, sizeof key); count = 0;
+        if (g_star[0].f == 0.0f) stars_make();
+        float u[UNI]; memset(u, 0, sizeof u);
+        paint_uniform(u);
+        if (fabsf(u[28]) < 1e-6f || fabsf(u[29]) < 1e-6f || fabsf(u[34]) < 1e-6f || fabsf(u[35]) < 1e-6f) return;
+        const float px = (float)g_lh / 1080.0f < 0.6f ? 0.6f : (float)g_lh / 1080.0f;
+        for (int i = 0; i < STARS; i++){
+            const float *d = g_star[i].d, z = u[24] * d[0] + u[25] * d[1] + u[26] * d[2];
+            if (z < 0.1f) continue;
+            float a = k * g_star[i].f * 1.6f - 0.16f;
+            if (a < 0.03f) continue;
+            const float x = ((u[16] * d[0] + u[17] * d[1] + u[18] * d[2]) / z * u[28] + u[30]) * u[34] + u[32];
+            const float y = (u[31] - (u[20] * d[0] + u[21] * d[1] + u[22] * d[2]) / z * u[29]) * u[35] + u[33];
+            if (x < -8.0f || y < -8.0f || x > (float)g_lw + 8.0f || y > (float)g_lh + 8.0f) continue;
+            const float big = a > 1.0f ? a - 1.0f : 0.0f;
+            if (a > 1.0f) a = 1.0f;
+            g_star_at[count].x = x; g_star_at[count].y = y;
+            g_star_at[count].r = px * (1.35f + 0.45f * a + 0.55f * (big > 3.0f ? 3.0f : big));
+            g_star_at[count++].color = (uint32_t)(a * 255.0f) << 24 | (uint32_t)g_star[i].c[0] << 16 | (uint32_t)g_star[i].c[1] << 8 | g_star[i].c[2];
+        }
+    }
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (int i = 0; i < n; i++){ if (v[i].x < x0) x0 = v[i].x; if (v[i].x > x1) x1 = v[i].x; if (v[i].y < y0) y0 = v[i].y; if (v[i].y > y1) y1 = v[i].y; }
+    DrawState d; memset(&d, 0, sizeof d);
+    d.blend = 1; d.zcmp = 3; d.colorwrite = 1; d.filter = 1;
+    DV o[12 * 24]; int m = 0, drawn = 0;
+    g_star_draw = 1;
+    for (int i = 0; i < count; i++){
+        const float x = g_star_at[i].x, y = g_star_at[i].y, r = g_star_at[i].r;
+        if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+        int in = 0;
+        for (int t = 0; t + 2 < n && !in; t += 3){
+            const DV *q = v + t;
+            const float a = (q[1].x - q[0].x) * (y - q[0].y) - (q[1].y - q[0].y) * (x - q[0].x);
+            const float b = (q[2].x - q[1].x) * (y - q[1].y) - (q[2].y - q[1].y) * (x - q[1].x);
+            const float c = (q[0].x - q[2].x) * (y - q[2].y) - (q[0].y - q[2].y) * (x - q[2].x);
+            in = (a >= 0.0f && b >= 0.0f && c >= 0.0f) || (a <= 0.0f && b <= 0.0f && c <= 0.0f);
+        }
+        if (!in) continue;
+        static const float cx[4] = { 0.0f, 1.0f, 0.0f, -1.0f }, cy[4] = { -1.0f, 0.0f, 1.0f, 0.0f };
+        for (int j = 0; j < 4; j++, m += 3){
+            memset(o + m, 0, 3 * sizeof o[0]);
+            for (int e = 0; e < 3; e++){ DV *p = o + m + e; p->x = x; p->y = y; p->z = 0.99999f; p->w = 0.001f; p->color = g_star_at[i].color; }
+            o[m + 1].x += r * cx[j]; o[m + 1].y += r * cy[j]; o[m + 2].x += r * cx[(j + 1) & 3]; o[m + 2].y += r * cy[(j + 1) & 3];
+            o[m + 1].color &= 0xFFFFFFu; o[m + 2].color &= 0xFFFFFFu;
+        }
+        drawn++;
+        if (m == 12 * 24){ submit(o, m, &d); m = 0; }
+    }
+    if (m) submit(o, m, &d);
+    g_star_draw = 0;
+    { static int lg = -1; if (lg < 0) lg = getenv("LOOKLOG") != NULL;
+      if (lg && g_frames % 240 < 1) fprintf(stderr, "[look] stars x%.2f: %d on the screen, %d in this piece of the sky (%d triangles)\n", (double)k, count, drawn, n / 3); }
 }
 static void flush_verts(DV *v, int n, int topo){
     if (n <= 0) return;
@@ -781,6 +951,7 @@ static void flush_verts(DV *v, int n, int topo){
         return;
     }
     submit(v, n, &d);
+    if (g_sky_kind == 1 && d.zcmp == 7 && topo == 0 && g_race && !g_cap && !g_hud_w0 && d.tex == g_sky_base && !(g_sky_flash > 0.0f)) sky_stars(v, n);
 }
 static inline uint32_t idx_at(const uint8_t *ib, int i){
     uint16_t x; memcpy(&x, ib + i * g_istride, 2); return x;
@@ -1664,7 +1835,7 @@ int r_init(int w, int h){
     if (h <= 0) h = 480;
     g_lw = w; g_lh = h;
     if (!g_cur){
-        g_ring.magic = 0x4E465335u; g_ring.seg_count = SEGS;
+        g_ring.magic = 0x4E465335u; g_ring.seg_count = SEGS; g_ring.look = pu_look_block();
         for (int i = 0; i < SEGS; i++){
             g_ring.seg[i].cmd = (uint32_t)(uintptr_t)malloc(CMD_WORDS * 4);
             g_ring.seg[i].vtx = (uint32_t)(uintptr_t)malloc(VTX_BYTES);

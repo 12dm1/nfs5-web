@@ -44,6 +44,7 @@ void pu_cam_after(CPU *c);
 void pu_cam_replay(CPU *c);
 void pu_cam_tree_before(CPU *c);
 void pu_cam_tree_after(CPU *c);
+uint32_t pu_daytime_table(uint32_t width);      /* pu_daytime.c */
 void pu_cam_footprint(CPU *c);
 void pu_cam_sky_before(CPU *c);
 void pu_cam_sky_after(CPU *c);
@@ -118,6 +119,9 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x4D2B80u: pu_demo_tick(c); pu_race_camera_fe(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
     case 0x4D3D00u: nettest_hook(c, ip); return 1;
     case 0x4BA2B4u: { void pu_lobby_row(CPU *); pu_lobby_row(c); } return 1;        /* HPNET1: the state of a game in the online list */
+    case 0x4FA3A2u: c->ecx += pu_daytime_table(c->ebx); return 1;      /* TOD3: the knockout's table, its lines between the columns */
+    case 0x4FA3E3u: c->edx += pu_daytime_table(c->ebx); return 1;
+    case 0x4FA42Au: c->eax += pu_daytime_table(c->ebx); return 1;
     case 0x50BB13u: { void pu_race_mode_rows(uint32_t); pu_race_mode_rows(c->eax); } return 1;   /* the online MODE combo's rows (runtime/pu_ext.c) */
     case 0x41562Eu: case 0x4B6CB9u: race_mode(c); return 1;
     }

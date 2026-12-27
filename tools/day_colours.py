@@ -100,7 +100,7 @@ def read_parts(k):
     return dfs, (np.concatenate(tris) if tris else np.zeros((0, 3, 3)))
 
 
-def occluded(pts, tris, L, eps=0.25, cell=6.0):
+def occluded(pts, tris, L, eps=0.25, cell=6.0, reach=60.0):
     """per point: does a triangle cross the ray pts + s L (s > 0)? Both sheared along L onto y = 0: the ray becomes the
     point, a triangle hides it when it covers the point there and lies higher (by more than eps) at it."""
     sx, sz = L[0] / L[1], L[2] / L[1]
@@ -131,8 +131,8 @@ def occluded(pts, tris, L, eps=0.25, cell=6.0):
                     cells.setdefault(kk, []).append(i)
     starts = np.searchsorted(ks, list(cells.keys()))
     ends = np.searchsorted(ks, list(cells.keys()), side='right')
-    for (kk, ti), s, e in zip(cells.items(), starts, ends):
-        pi = order[s:e]
+    parts = ((ti, order[q:min(q + 512, e)]) for (kk, ti), s, e in zip(cells.items(), starts, ends) for q in range(s, e, 512))
+    for ti, pi in parts:                                  # 512 points at a time: a busy cell took gigabytes
         ti = np.array(ti)
         p = P[pi][:, None, :]                            # (np, 1, 2)
         a, b, c = T[ti, 0][None], T[ti, 1][None], T[ti, 2][None]
@@ -145,7 +145,7 @@ def occluded(pts, tris, L, eps=0.25, cell=6.0):
         u = 1.0 - v - w
         inside = (u >= -1e-4) & (v >= -1e-4) & (w >= -1e-4)
         y = u * Ty[ti, 0][None] + v * Ty[ti, 1][None] + w * Ty[ti, 2][None]
-        hit = inside & (y > pts[pi, 1][:, None] + eps) & (y < pts[pi, 1][:, None] + 60.0)
+        hit = inside & (y > pts[pi, 1][:, None] + eps) & (y < pts[pi, 1][:, None] + reach)
         out[pi] |= hit.any(1)
     return out
 

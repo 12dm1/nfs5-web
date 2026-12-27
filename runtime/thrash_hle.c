@@ -136,7 +136,7 @@ static void pace(void){
 __attribute__((weak)) int r_init(int w, int h){ (void)w; (void)h; return 0; }
 void r_restore(void) __attribute__((weak));
 void r_setvideomode(int w, int h, int bpp) __attribute__((weak));
-void pu_night_left(void) __attribute__((weak));      /* pu_night.c: the last race's night and cars are over */
+void pu_night_left(int menu) __attribute__((weak));      /* pu_night.c: the last race's night and cars are over */
 int r_window_mode(int *w, int *h) __attribute__((weak));
 /* The race's mode (entry 8, forced by runtime/pu_hooks.c race_mode), asked when a race starts: the page's window (web/src/gpu/renderer.ts
  * raceMode; widescreen: runtime/pu_ext.c pu_cam_*). NFS5_RACE_W: a fixed width at 960 lines, for tests. */
@@ -255,7 +255,10 @@ static int thrash_call_locked(CPU *c, const char *name, uint32_t *r){
         if (i < 1 || i > 10) *r = 0;
         else { g_state[ST_SCREEN_W] = k_modes[i][0]; g_state[ST_SCREEN_H] = k_modes[i][1]; *r = 1;
                if (g_rend) r_setvideomode((int)k_modes[i][0], (int)k_modes[i][1], (int)k_modes[i][2]);
-               if (pu_night_left) pu_night_left(); }
+               if (pu_night_left) pu_night_left(k_modes[i][0] <= 640u);
+               /* HEAPLOG=1: what the game holds each time it goes into the menus or a race (NFSU2_HEAPSTAT=1: by its call sites too) */
+               { static int hl = -1; if (hl < 0) hl = getenv("HEAPLOG") != NULL;
+                 if (hl){ void heap_report(void); fprintf(stderr, "[heaplog] mode %u\n", i); heap_report(); } } }
         fprintf(stderr, "[thrash] setvideomode(%u, %u, %u) -> %u  (%ux%u %u bpp)\n", i, ARG(1), ARG(2), *r,
                 i <= 10 ? k_modes[i][0] : 0, i <= 10 ? k_modes[i][1] : 0, i <= 10 ? k_modes[i][2] : 0); }
     else if (!strcmp(n, "setstate@8")){ uint32_t id = ARG(0); if (id < NSTATE) g_state[id] = ARG(1); *r = 1;
@@ -270,7 +273,10 @@ static int thrash_call_locked(CPU *c, const char *name, uint32_t *r){
     else if (!strcmp(n, "getwindowtexture@4")) *r = 0;
     else if (!strcmp(n, "lockwindow@0")){
         uint32_t w = g_state[ST_SCREEN_W], h = g_state[ST_SCREEN_H];
-        if (!g_lockbuf || w != g_lockw || h != g_lockh){ g_lockbuf = gheap_alloc(1, w * h * 2u, 1); g_lockw = w; g_lockh = h; }
+        if (!g_lockbuf || w != g_lockw || h != g_lockh){           /* the biggest one is kept: a new one at every way in and out of a race stayed taken */
+            static uint32_t cap; const uint32_t n = w * h * 2u;
+            if (!g_lockbuf || n > cap){ g_lockbuf = gheap_alloc(1, n, 1); cap = n; } else memset(g_mem + g_lockbuf, 0, n);
+            g_lockw = w; g_lockh = h; }
         uint32_t d = g_lockdesc;
         MR32(d) = g_lockbuf; MR32(d + 4) = w * 2u; MR32(d + 8) = 4; MR32(d + 12) = w; MR32(d + 16) = h;
         MR32(d + 20) = g_curwin == 1 ? 0u : 1u; MR32(d + 24) = 3;

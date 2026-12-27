@@ -848,9 +848,10 @@ static uint32_t dep_stream(uint32_t dep){
     return table ? MR32(table + MR32(dep + 0x1C) * 8u + 4u) : 0;
 }
 /* 00446530, the car light layer's apply: thiscall(streamA, streamB) ret 8 */
+void lm_ambient_push(void); void lm_ambient_pop(void);
 void sub_00446530(CPU *restrict c){
     const uint32_t layer = c->ecx;
-    sub_00446530_orig(c);
+    lm_ambient_push(); sub_00446530_orig(c); lm_ambient_pop();         /* TOD1: the ambient at night (pu_lemans.c) */
     if (g_cam_capture || !layer) return;
     const uint32_t eagl = MR32(0x0069E0D4u), engine = MR32(0x00628130u);
     const uint32_t view = engine ? MR32(engine + 0x10) : 0;

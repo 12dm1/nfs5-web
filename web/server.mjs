@@ -55,6 +55,9 @@ const PERF_LOG = arg('perf-log', '');
 // ERR1: --error-log <file>: the page sends uncaught exceptions, unhandled rejections and GPU device-lost events here automatically (no
 // player action needed). Each line: timestamp, error kind, message, adapter, system, gfx profile, stage. No player name or account.
 const ERROR_LOG = arg('error-log', '');
+// TOD2: --tune <folder>: the night tool (web/src/nighttool.ts) on every game page of this server, its values and marks kept there. Never on
+// the public site: without it the page has no tool and /night-look, /night-mark are not there (and deploy/push-web.sh does not send its module)
+const NIGHT = arg('tune', '') ? (await import('./nightlook.mjs')).createNightLook(path.resolve(arg('tune', ''))) : null;
 let errorBytes = 0; try { if (ERROR_LOG) errorBytes = fs.statSync(ERROR_LOG).size; } catch { /* new */ }
 const ERROR_KEYS = { kind: 's', msg: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n' };
 function errorLine(text) {
@@ -239,13 +242,14 @@ function handle(req, res) {
     });
     return;
   }
+  if (NIGHT && NIGHT.is(p)) { NIGHT.handle(p, req, res); return; }
   if (p === '/now.json') {
     nowInfo().then(v => { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(v)); },
                    () => { res.writeHead(500); res.end(); });
     return;
   }
   // whether this is a development server (the page takes its test parameters, env= save= seed= log= lan=, only from one)
-  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC, perf: !!PERF_LOG, errors: !!ERROR_LOG })); return; }
+  if (p === '/test-dev.json') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ dev: !PUBLIC, perf: !!PERF_LOG, errors: !!ERROR_LOG, tune: !!NIGHT })); return; }
   if (p === '/data-manifest') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' }); res.end(manifest()); return; }
   if (p.startsWith('/data/')) {
     const full = dataPath(p.slice(6));

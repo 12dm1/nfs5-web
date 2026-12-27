@@ -278,6 +278,7 @@ void sub_004d8790(CPU *restrict c){
 }
 /* the track record of the race setup, cdecl(mode, a, b, c, d) from 004ED1D9 */
 void sub_004fc0b0(CPU *restrict c){
+    { void pu_daytime_setup(uint32_t, int); pu_daytime_setup(RET, (int)ARG(0)); }      /* TOD1 (pu_daytime.c) */
     if (RET != 0x004ED1DEu || !enter(c) || !pur_fx_flag(5)){ sub_004fc0b0_orig(c); return; }
     IN(); c->eax = (uint32_t)pur_fx_track_rec((int)ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)); OUT(0);
 }
@@ -401,6 +402,10 @@ void sub_0050d6d0(CPU *restrict c){
 }
 /* the track lists, cdecl(): the stock rebuild, then Hot Pursuit's exclusions */
 void sub_004fbc10(CPU *restrict c){
+    if (getenv("NETTEST_ALLTRACKS")){                    /* tests: no track locked behind the career (record +6C = 3) */
+        const uint32_t v = MR32(0x00691D00u);
+        for (uint32_t p = v ? MR32(v) : 0; p && p < MR32(v + 4u); p += 4u) if (MR32(p) && MR16(MR32(p) + 0x6Cu) == 3u) MR16(MR32(p) + 0x6Cu) = 0;
+    }
     sub_004fbc10_orig(c);
     if (!enter(c) || !pur_menu_on()) return;
     const uint32_t _esp0 = g_esp; g_esp = c->esp; pur_menu_track_lists(); g_esp = _esp0; g_pc = c;

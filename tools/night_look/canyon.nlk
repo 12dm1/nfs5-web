@@ -1,0 +1,17 @@
+# TOD2 the night of canyon (runtime/pu_nlook.c)
+cloudlight 6.6
+wind 6
+sky 0
+skyhue 1.05
+stars 1
+hills 0.7
+clouds 0
+road 0.3
+ground 0.3
+things 0.3
+hue 0.3
+cave 1.45
+tunnel 1.05
+lamps 3.4
+car 0.8
+carlamp 1.85
