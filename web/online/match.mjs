@@ -23,7 +23,8 @@
 //     { t: 'joined', who }                                        to the creator: somebody came
 //     { t: 'code', ok, game, wait }
 // The settings of a room travel over the game's own control line (nettest.c career_tick -> pu_online.c): "private 0|1" from the
-// creator's game; "room ready" (back to the room's page, READY) and "room start" (START RACE) to the games.
+// creator's game. The creator starts every race himself (GAR1, 2026-12-27: the server's own start called everybody back to the room's page,
+// that walk went through all menus, and the others waited in the loading for one who was not there).
 //
 // The state of a room is g.m, plain data: it goes through a planned restart with the lobby (netgather.mjs dump).
 
@@ -33,10 +34,7 @@ export const T = {
   tell: 10000,           // a room somebody made himself: the others are told after that
   first: 2500,           // the chat's first line waits for the room's page
   sorry: 40000,          // ... and after that much without anybody: "Sorry, nobody ..."
-  start: 60000,          // a room the server made starts by itself, from the second player on
-  late: 15000,           // who comes later than that before the start gets this much
-  ready: 4000,           // everybody back to the room's page before the start
-  retry: 8000, tries: 3, // the creator's game did not start
+  again: 30000,          // "Everybody is ready", again after that much
   make: 45000,           // a room that was not made in this time, a player who did not arrive
   offer: 120000, ask: 660000,   // an offer nobody answered is forgotten (the page answers earlier); a message in the menus stays long
   pause: 120000,         // "Not now" of somebody who has "Join when possible" on
@@ -61,9 +59,9 @@ export function cleanWho(name) {
   return RUDE.test(flat) || RUDE.test(n) ? 'A player' : n;
 }
 
-/** tabs(): the connected pages; games: the lobby's; humans(g): a game's players; say(g, text), sayTo(g, c, text): the room's chat; ctl(c, text): a
- *  control line to a player's game; ready(g, c): his READY; changed(g): the lists of games; send(tab, message); stat(event): counted (stats.mjs) */
-export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready, changed, send, stat = () => {}, log = () => {}, now = Date.now, random = Math.random }) {
+/** tabs(): the connected pages; games: the lobby's; humans(g): a game's players; say(g, text), sayTo(g, c, text): the room's chat;
+ *  ready(g, c): his READY; changed(g): the lists of games; send(tab, message); stat(event): counted (stats.mjs) */
+export function createMatch({ tabs, games, humans, say: chat, sayTo, ready, changed, send, stat = () => {}, log = () => {}, now = Date.now, random = Math.random }) {
   let nextOffer = 1, sent = '';
   const say = (g, text) => { log(`match: chat of game #${g.id}: ${text.replace(/Code: \w+/, 'Code: --')}`); chat(g, text); };
   const wrong = new Map();                                             // address -> { n, till }
@@ -235,42 +233,19 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
     const coming = all().some(x => x.m.going && x.m.going.game === g.id) || all().some(x => x.m.offer && x.m.offer.game === g.id && now() - x.m.offer.at < T.sorry);
     if (now() - m.toldAt >= T.sorry && !coming && !m.came && !said(g, 'sorry')) { note(t, { e: 'sorry', g: g.id }); say(g, 'Sorry, nobody is ready to play online right now.'); say(g, STAYS); }
   }
-  const SECONDS = [60, 30, 10];
   /** the room's page starts with an empty chat every time it opens: the creator gets the code again when he is back from the settings */
   function codeAgain(g) {
     const t = tabOf(g.host), place = t && t.m ? t.m.where : 'room', was = g.m.place;
     g.m.place = place;
     if (g.m.priv && place === 'room' && was === 'sub') sayTo(g, g.host, `Private lobby: nobody will be asked. Code: ${g.m.code}`);
   }
-  function serverRoom(g) {                                             // the server had it made: it starts by itself
-    const m = g.m, people = humans(g), menu = people.filter(c => !c.away && !c.arriving);
-    if (g.racing || m.priv) { m.startAt = 0; m.pressed = 0; return; }
-    if (g.host.away || people.length < 2 || menu.length < 2) {
-      if (m.startAt && people.length < 2) say(g, 'The other players have left, the start is stopped.');
-      m.startAt = 0; m.pressed = 0; m.count = 0;
-      return;
-    }
-    const n = now();
-    if (!m.startAt) {
-      m.startAt = n + T.start; m.count = people.length; m.step = 60;
-      say(g, 'Race starts in 60 seconds. Press READY to start earlier.');
-      return;
-    }
-    if (people.length > m.count && m.startAt - n < T.late) { m.startAt = n + T.late; m.pressed = 0; say(g, 'A new player is here. Race starts in 15 seconds.'); }
+  function serverRoom(g) {                                             // the server had it made: its creator did not ask for the part
+    const m = g.m, people = humans(g), menu = people.filter(c => !c.away && !c.arriving), name = cleanWho(g.host.persona);
+    if (g.racing || m.priv || g.host.away || menu.length < 2) { m.count = 0; m.readyAt = 0; return; }
+    if (people.length > m.count) say(g, `${name} starts the race. Choose a car and press READY.`);
     m.count = people.length;
-    if (!m.pressed && m.startAt - n > 11000 && people.every(c => c === g.host || (!c.away && ready(g, c)))) {
-      m.startAt = n + 10000; m.step = 10; say(g, 'Everybody is ready. Race starts in 10 seconds.');
-    }
-    const left = Math.ceil((m.startAt - n) / 1000);
-    for (const s of SECONDS) if (s < m.step && left <= s) { m.step = s; say(g, `Race starts in ${s} seconds.`); break; }
-    if (left * 1000 <= T.ready && !m.readied) { m.readied = true; for (const c of people) ctl(c, 'room ready'); }
-    if (left > 0) return;
-    if (people.some(c => c.arriving)) return;
-    if (m.pressed && n - m.pressedAt < T.retry) return;
-    if (m.pressed >= T.tries) { if (!said(g, 'press')) say(g, `${cleanWho(g.host.persona)}, please press START RACE.`); return; }
-    m.pressed++; m.pressedAt = n; m.readied = false;
-    log(`match: game #${g.id} starts by itself (${m.pressed})`);
-    ctl(g.host, 'room start');
+    if (menu.length < people.length || !people.every(c => c === g.host || ready(g, c)) || now() - m.readyAt < T.again) return;
+    m.readyAt = now(); say(g, `Everybody is ready. ${name}, please press START RACE.`);
   }
 
   function tick() {
@@ -342,7 +317,7 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
     created(c, g) {
       const t = tabOf(c), auto = !!(t && t.m && t.m.going && t.m.going.make);
       g.m = { auto, priv: false, code: '', at: now(), told: auto, toldAt: 0, left: T.tell, look: now(), asked: 0, racers: 0, came: false, said: [],
-              startAt: 0, count: 0, step: 60, readied: false, pressed: 0, pressedAt: 0 };
+              count: 0, readyAt: 0 };
       if (t && t.m) { t.m.going = null; if (t.m.offer) off(t, 'elsewhere'); }
       note(t, { e: 'made', g: g.id, auto });
       if (auto) {
@@ -386,8 +361,8 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
     },
     raced(g) {
       const h = humans(g);
-      stat({ e: 'race', g: g.id, n: h.length, auto: !!(g.m && g.m.pressed), priv: !!(g.m && g.m.priv), ds: h.map(tabOf).map(t => t && t.m && t.m.d).filter(Boolean) });
-      if (g.m) Object.assign(g.m, { startAt: 0, pressed: 0, readied: false, count: 0, step: 60 });
+      stat({ e: 'race', g: g.id, n: h.length, priv: !!(g.m && g.m.priv), ds: h.map(tabOf).map(t => t && t.m && t.m.d).filter(Boolean) });
+      if (g.m) Object.assign(g.m, { count: 0, readyAt: 0 });
     },
   };
 }

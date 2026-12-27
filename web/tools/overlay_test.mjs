@@ -112,9 +112,9 @@ try {
       if (!/Joining in [2-6]\.\.\./.test(await a.page.locator('#overlay .o span').innerText())) throw new Error('no countdown in the message');
       await line(/^\[A\].*offer \d+ \(found\): yes/, 12, m); say('A goes in by the countdown');
       await line(/^\[A\].*went ok/, 30, m); say('A is in the room');
-      await line(/Race starts in 60 seconds/, 8, m); await sleep(800); await b.shot('room');
+      await line(/starts the race. Choose a car/, 8, m); await sleep(800); await b.shot('room');
       await a.press('READY'); say('A is ready');
-      await line(/^\[B\].*START RACE/, 30, m); say('the race starts by itself');
+      await line(/Everybody is ready/, 8, m); await sleep(500); await b.at(355, 468); await line(/race start/, 8, m); say('B has pressed START RACE');
       await line(/^\[A\].*at net/, 40, m); await line(/^\[B\].*at net/, 40, m); say('both race');
     } finally { clearInterval(wake); }
   }
@@ -205,6 +205,22 @@ try {
       for (const p of [a, b]) { const c = await cars(p); if (c.some(x => !x[0])) bad = `${p.tag}: no car name in slot ${c.findIndex(x => !x[0])}`; }
     } finally { clearInterval(wake); }
   }
+  if (CASE === 'garage') {                                          // GAR1: B is READY and goes to another page of the room (settings; the garage is the same to the game): no start without him, he stays where he is, then the race runs
+    const yes = { yes: true, join: false, races: true };
+    const a = await open('A', 'NETTEST_QUITNET=1', yes); await sleep(2500); const b = await open('B', 'NETTEST_QUITNET=1', { ...yes, join: true }); const m0 = mark(); await Promise.all([menu(a), menu(b)]);
+    const wake = setInterval(() => { for (const p of [a, b]) if (!p.busy) void p.page.mouse.move(600 + Math.random() * 40, 700).catch(() => {}); }, 2000);
+    try {
+      await line(/^\[A\].*offer \d+: ask/, 20, m0); await a.msg('Join'); await line(/^\[A\].*went ok/, 30, m0); await line(/^\[B\].*went ok/, 40, m0); say('both in a room of the server\'s'); await sleep(1500);
+      await b.press('READY'); await sleep(1200); let m = mark(); await b.at(100, 100); await line(/^\[B\].*at sub/, 6, m); say('B is in ' + (await b.state()).screen);
+      m = mark(); await sleep(500); await a.at(355, 468); await sleep(+arg('stay', 8) * 1000);
+      const at = (await b.state()).screen, started = lines.slice(m).some(l => /race start/.test(l)); say(`A pressed START RACE: ${started ? 'a start' : 'no start'}, B is in ${at}`);
+      if (started || !/settingsmp/i.test(at)) throw new Error('started without B, or B was moved');
+      m = mark(); await b.page.keyboard.press('Escape', { delay: 150 }); await line(/^\[B\].*at room joingame/, 8, m); await sleep(1000);
+      const ready = () => b.page.evaluate(() => { const u = new Uint32Array(globalThis.game.memory.buffer); return u[(0x6C3000 + 0x580 + 0x578) >> 2]; });
+      say('back in the room, READY is ' + await ready()); if (!await ready()) { await b.press('READY'); await sleep(1200); }
+      m = mark(); const t = Date.now(); await a.at(355, 468); await line(/race start/, 8, m); await line(/race running/, 40, m); say(`the race runs after ${((Date.now() - t) / 1000).toFixed(1)} s`);
+    } finally { clearInterval(wake); }
+  }
   if (CASE === 'twice') {                                           // the server's room races again: --finish (the autopilot to the flag, else both quit), --third <s> (a player comes in that long after the creator left the race), --hide <s> [--show <s>] (the creator is in another tab from that long after the race's end on, and back again)
     const yes = { yes: true, join: false, races: true }, third = +arg('third', -1), finish = process.argv.includes('--finish');
     const a = await open('A', 'NETTEST_QUITNET=1', yes); await sleep(2500); const b = await open('B', 'NETTEST_QUITNET=1', { ...yes, join: true }); await sleep(2500);
@@ -215,7 +231,7 @@ try {
       let m = mark(); await Promise.all(all.map(p => menu(p)));
       await line(/^\[A\].*offer \d+: ask|^\[C\].*offer \d+: ask/, 20, m); const asked = lines.slice(m).some(l => /^\[C\].*offer \d+: ask/.test(l)); say('asked: A' + (asked ? ' and C' : '')); await a.msg('Join');
       await line(/^\[A\].*went ok/, 30, m); await line(/^\[B\].*went ok/, 40, m); say('both in the room'); await sleep(1500); await b.press('READY');
-      await line(/starts by itself/, 70, m); await Promise.all([line(/^\[A\].*at net/, 60, m), line(/^\[B\].*at net/, 60, m)]); say('race 1'); if (c) { await c.cmd('go 99999'); await line(/^\[C\].*went gone/, 40, m); say('C waits in the list of games'); } await sleep(+arg('race', 6) * 1000);
+      await line(/Everybody is ready/, 12, m); await sleep(500); await a.at(355, 468); await line(/race start/, 8, m); await Promise.all([line(/^\[A\].*at net/, 60, m), line(/^\[B\].*at net/, 60, m)]); say('race 1'); if (c) { await c.cmd('go 99999'); await line(/^\[C\].*went gone/, 40, m); say('C waits in the list of games'); } await sleep(+arg('race', 6) * 1000);
       m = mark(); const hide = +arg('hide', -1), show = +arg('show', -1);
       const tab = h => a.page.evaluate(h => { const g = globalThis; g.__raf ??= g.requestAnimationFrame; g.__held ??= []; g.requestAnimationFrame = h ? f => { g.__held.push(f); return 0; } : g.__raf; if (!h) for (const f of g.__held.splice(0)) g.__raf(f);
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => h ? 'hidden' : 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }, h);
@@ -227,7 +243,7 @@ try {
       await line(/ A is back in the menu/, 100, m); const took = (Date.now() - left) / 1000; say(`A is back after ${took.toFixed(1)} s`); await a.shot('twice_a'); await a.dump('back');
       if (c) await line(/^\[C\].*went ok/, 30, m);
       await sleep(3000); m = mark(); for (const p of all.slice(1)) await p.press('READY').catch(e => say(e.message));
-      await line(/^\[A\].*START RACE/, 80, m); await line(/race start/, 10, m); say('race 2 starts by itself');
+      await line(/Everybody is ready/, 40, m); await sleep(500); await a.at(355, 468); await line(/race start/, 10, m); say('race 2');
       if (took > 19) bad = `the creator's page did not open: ${took.toFixed(1)} s`;
     } finally { clearInterval(wake); clearInterval(drive); await a.shot('twice_end'); }
   }

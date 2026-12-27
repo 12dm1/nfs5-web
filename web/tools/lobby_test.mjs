@@ -29,7 +29,7 @@ function world() {
   const match = createMatch({
     stat: e => stats.push(e),
     tabs: () => pages, games: { get: id => ng.games.get(id), values: () => ng.games.values() }, humans: g => ng.humans(g), log: l => { logs.push(l); if (VERBOSE) console.log('    |', l); },
-    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ctl: (c, text) => ng.ctl(c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
+    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
     send: (t, v) => t.inbox.push(v), now: () => time, random: () => 0.4,
   });
   const ng = createNetGather({
@@ -592,7 +592,7 @@ test('a page from before the update is asked to reload', w => {
 // ---- ON3: the online overlay (web/online/match.mjs) ----
 const said = (c, re) => c.chat.filter(l => re.test(l)).length;
 
-test('overlay: two who want to race get a room from the server, and it starts by itself', w => {
+test('overlay: two who want to race get a room from the server, its creator starts it', w => {
   const max = w.page('Max', { join: true }), anna = w.page('Anna', { join: true });
   w.pass(1000);
   same(max.last('offer').kind, 'found', 'the window of the first'); same(anna.last('offer').kind, 'found', 'the window of the second');
@@ -603,34 +603,21 @@ test('overlay: two who want to race get a room from the server, and it starts by
   const h = max.arrive();
   same(anna.last('go').game, max.game.id, 'the second is sent to the room');
   const j = anna.arrive(); j.set(READY, j.slot, 0);
-  w.pass(1000); same(said(h, /starts in 60 seconds/), 1, 'the first line of the start');
-  same(max.last('n').open, 1, 'open rooms');
-  w.pass(30000); same(said(j, /starts in 30 seconds/), 1, '30 s'); check(!w.ctl.some(x => x[1] === 'room start'), 'started too early');
-  w.pass(27000); check(w.ctl.some(x => x[0] === j.port && x[1] === 'room ready'), 'the joiner is not called back to the room\'s page');
-  w.pass(4000); same(w.ctl.filter(x => x[0] === h.port && x[1] === 'room start').length, 1, 'starts');
+  w.pass(1000); same(said(h, /Max starts the race. Choose a car and press READY/), 1, 'who starts');
+  same(max.last('n').open, 1, 'open rooms'); same(said(h, /Everybody is ready/), 0, 'ready too early');
+  w.pass(120000); check(!max.game.racing, 'started by itself'); same(w.ctl.filter(x => /^room/.test(x[1])).length, 0, 'the server walks the games about');
   h.msg(0xb3); same(max.game.racing, true, 'the race runs');
-  w.pass(5000); same(w.ctl.filter(x => x[1] === 'room start').length, 1, 'starts while the race runs');
 });
 
-test('overlay: READY of everybody makes the start earlier, who comes late gets 15 s', w => {
+test('overlay: READY of everybody asks the creator for the start, a newcomer is told who starts', w => {
   const a = w.page('A', { join: true }), b = w.page('B', { join: true });
   w.pass(1000); a.answer('yes'); const h = a.arrive(); w.pass(1000); b.answer('yes'); const j = b.arrive(); j.set(READY, j.slot, 0);
   w.pass(3000); j.set(READY, j.slot, 1); w.pass(1000);
-  same(said(h, /Everybody is ready. Race starts in 10 seconds/), 1, 'the early start');
-  w.pass(5000);
-  const c = w.page('C', { join: true }); w.pass(1000); c.answer('yes'); same(c.last('go').game, a.game.id, 'the third goes to the open room'); c.arrive();
-  w.pass(1000); same(said(h, /A new player is here. Race starts in 15 seconds/), 1, 'the late one');
-  check(!w.ctl.some(x => x[1] === 'room start'), 'started without the late one\'s 15 s');
-  w.pass(16000); check(w.ctl.some(x => x[1] === 'room start'), 'no start');
-});
-
-test('overlay: one left stops the start; a start that does not come is tried again, then asked for', w => {
-  const a = w.page('A', { join: true }), b = w.page('B', { join: true });
-  w.pass(1000); a.answer('yes'); const h = a.arrive(); w.pass(1000); b.answer('yes'); let j = b.arrive();
-  w.pass(5000); j.msg(0xba); b.is({ where: 'lobby', join: false }); w.pass(2000);
-  same(said(h, /the start is stopped/), 1, 'the line'); w.pass(60000); check(!w.ctl.some(x => x[1] === 'room start'), 'started alone');
-  j.enter(a.game, RACER); b.is({ where: 'room' }); w.pass(130000);
-  same(w.ctl.filter(x => x[1] === 'room start').length, TIMES.tries, 'tries'); same(said(h, /please press START RACE/), 1, 'the request');
+  same(said(h, /Everybody is ready. A, please press START RACE/), 1, 'asked for the start');
+  w.pass(5000); same(said(h, /Everybody is ready/), 1, 'asked every second'); w.pass(27000); same(said(h, /Everybody is ready/), 2, 'asked again');
+  const c = w.page('C', { join: true }); w.pass(1000); c.answer('yes'); same(c.last('go').game, a.game.id, 'the third goes to the open room'); const k = c.arrive(); k.set(READY, k.slot, 0);
+  w.pass(1000); same(said(k, /A starts the race/), 1, 'the newcomer is told'); w.pass(60000); same(said(h, /Everybody is ready/), 2, 'asked while one is not ready');
+  k.msg(0xba); c.is({ where: 'lobby', join: false }); j.msg(0xba); b.is({ where: 'lobby', join: false }); w.pass(60000); same(said(h, /Everybody is ready/) <= 3, true, 'asked while alone');
 });
 
 test('overlay: who is asked, who is not', w => {
@@ -670,7 +657,7 @@ test('overlay: a room somebody made: told in 10 s, the count, sorry', w => {
   m[0].answer('no'); m[1].answer('no'); r.answer('late'); w.pass(45000);
   same(said(h, /Sorry, nobody is ready to play online right now/), 1, 'sorry'); same(said(h, /stays open, we will call you/), 1, 'it stays open');
   const late = w.page('Late', { join: true }); w.pass(1000); same(late.last('offer').kind, 'found', 'who comes later'); late.answer('yes'); late.arrive();
-  same(host.last('joined').who, 'Late', 'the creator is told'); w.pass(90000); check(!w.ctl.some(x => x[1] === 'room start'), 'his own room starts by itself');
+  same(host.last('joined').who, 'Late', 'the creator is told'); w.pass(90000); same(said(h, /please press START RACE/), 0, 'his own room, he knows');
 });
 
 test('overlay: a room somebody made and nobody is there', w => {
@@ -757,7 +744,7 @@ test('overlay: what is counted, without names', w => {
   same(of('ans')[0].a, 'yes', 'her answer'); same(of('ans')[0].ms, 4000, 'how long she thought'); const h = anna.arrive(); same(of('made')[0].auto, true, 'the room');
   w.pass(1000); w.match.message(max, { t: 'ans', id: max.last('offer').id, a: 'yes', auto: true }); same(of('ans')[1].auto, true, 'the countdown'); max.arrive(); same(of('in')[0].via, 'offer', 'Max comes in');
   const j = w.client('Own', own); j.enter(anna.game, RACER); same(of('in')[1].via, 'self', 'one from the list'); same(of('in')[1].d, own.me.id, 'his number, he refused the overlay');
-  h.msg(0xb3); same(of('race').length, 1, 'races'); same(of('race')[0].n, 3, 'players'); same(of('race')[0].ds.length, 3, 'their numbers'); same(of('race')[0].auto, false, 'the creator pressed START');
+  h.msg(0xb3); same(of('race').length, 1, 'races'); same(of('race')[0].n, 3, 'players'); same(of('race')[0].ds.length, 3, 'their numbers'); same(!!of('race')[0].auto, false, 'the creator pressed START');
   check(!/Max|Anna|Own|10\.77/.test(JSON.stringify(w.stats)), 'a name in the counts');
   for (let i = 0; i < 500; i++) ev(max, 'panel'); check(of('panel').length < 200, 'one page fills the disk');
 });

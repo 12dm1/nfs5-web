@@ -23,8 +23,8 @@ A player's request: see who is online, as in the NFS 2/3/4 web versions. Researc
   No answer: the question comes in the menu afterwards.
 - Evolution (user 2026-12-27, changes the first decision): only its **race** is left alone (kinds 4 and 5, the practice run); its menus, also between
   the races of a tournament, are menus like the others, as a half-done tournament stays in the profile. Factory Driver: like a single race. Another tab: a sound and "Race found!" in the title.
-- **The room**: two are ready and no room is open: one player's game makes it (quick race + bots, a random track). It starts by itself 60 s after
-  the second player came, 10 s after everybody is READY; one left: stopped.
+- **The room**: two are ready and no room is open: one player's game makes it (quick race + bots, a random track). Its creator starts
+  it (user 2026-12-27, GAR1: until then the server did after 60 s); the chat names him and asks him when everybody is READY.
 - **A room somebody makes himself**: the others are told after 10 s (the clock stands while he is in the settings); the chat says how many
   were asked, who is coming, and after 40 s that nobody is there. He starts it himself.
 - **Private lobby** (settings of a created game): nobody is asked, "Private" in the list, two letters in the chat; JOIN asks for them.

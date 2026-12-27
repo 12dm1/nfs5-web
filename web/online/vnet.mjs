@@ -145,7 +145,7 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
   const match = createMatch({
     stat: ev => stats.write(ev),
     tabs: () => tabs.values(), games: { get: id => ng.games.get(id), values: () => ng.games.values() }, humans: g => ng.humans(g), log,
-    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ctl: (c, text) => ng.ctl(c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
+    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
     send: (t, v) => { if (t.socket) t.send(frame(K_MATCH, SERVER_VIP, t.vip, 0, 0, Buffer.from(JSON.stringify(v), 'utf8'))); },
   });
   function onMatch(tab, payload) {

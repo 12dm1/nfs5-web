@@ -53,6 +53,7 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
   const SILENT_MS = 4000, OPEN_MS = 5000, KEEP = 64, CTL_PORT = 9443;
   const sid = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
   let heard = 0, startedAt = 0, silentMs = SILENT_MS, lastLook = 0;
+  let spoke = 0, woke = 0;                         // the server's last word (heard is set back on waking); the page stood still or came to the front
   let talks = false;                               // the server's once-a-second keepalive was heard on this connection
   let toldAt = 0;                                  // when the player was told of the break that is on
   const logins = new Set<number>();                // the game's ports the lobby knows
@@ -79,20 +80,24 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
   function giveUp(why: string) {
     const s = ws; if (!s) return;
     log(`[lan] ${why}: connecting again`);
+    if (logins.size && !toldAt) lost();
     ws = null; set(H.pageState, PAGE_OFFLINE); stats.state = 'offline';
     try { s.close(4000); } catch { /* it is closed */ }
     if (retry) { clearTimeout(retry); retry = null; }
   }
+  function lost() { toldAt = performance.now(); tell('Connection lost, reconnecting...'); }
   function watch() {
     const now = performance.now(), slept = lastLook && now - lastLook > 2000; lastLook = now;
-    if (logins.size && (talks || stats.state !== 'online') && !slept && now - heard > 2500 && (!toldAt || now - toldAt > 8000)) { toldAt = now; tell('Connection lost, reconnecting...'); }
+    if (slept) woke = now;
+    // told only of a silence that was listened to: after a stop of the page or back in its tab the server has 2.5 s again (it said "lost" every time)
+    if (logins.size && (talks || stats.state !== 'online') && now - Math.max(spoke, woke) > 2500 && (!toldAt || now - toldAt > 8000)) lost();
     // the page itself stood still (a phone in the pocket): what waits in the socket comes first, then the question whether it lives
     if (slept) { heard = Math.max(heard, now - silentMs + 1500); return; }
     if (ws && ws.readyState === WebSocket.CONNECTING && now - startedAt > OPEN_MS) { giveUp('no answer'); return; }
     if (ws && talks && now - heard > silentMs) { silentMs = Math.min(silentMs * 2, 16000); giveUp(`nothing heard for ${Math.round(now - heard)} ms`); }
   }
   // a network is there again, or the page is looked at again: no waiting for the timer
-  const wake = () => { if (ws && talks) heard = Math.min(heard, performance.now() - silentMs + 1500); if (retry && !ws) { clearTimeout(retry); retry = null; backoff = BACKOFF_MIN; } };
+  const wake = () => { woke = performance.now(); if (ws && talks) heard = Math.min(heard, performance.now() - silentMs + 1500); if (retry && !ws) { clearTimeout(retry); retry = null; backoff = BACKOFF_MIN; } };
   if (typeof addEventListener === 'function') { addEventListener('online', wake); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); }); }
 
   const ipText = (v: number) => `${v >>> 24}.${(v >>> 16) & 255}.${(v >>> 8) & 255}.${v & 255}`;
@@ -122,7 +127,8 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
   function receive(b: Uint8Array) {
     if (b.length < 16) return;
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), was = heard;
-    heard = performance.now();
+    heard = spoke = performance.now();
+    if (toldAt && b[0] !== KIND_HELLO && stats.state === 'online') { toldAt = 0; tell('Connected again.'); }      // it was only slow
     if (b[0] === KIND_HELLO) {
       const same = b.length > 16 && b[16] === 1;
       if (logins.size && !same) tell('You were away too long, your place in the game is gone. Please go online again.');

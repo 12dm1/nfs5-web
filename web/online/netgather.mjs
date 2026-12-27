@@ -1475,6 +1475,6 @@ function status() {
 return { datagram: (key, rinfo, msg) => whole(() => guarded(`a datagram of ${key}`, () => datagram(key, rinfo, msg))), tick: () => whole(tick),
          drop: key => whole(() => guarded(`the end of ${key}`, () => drop(key))), clients, games, dump: () => { flushAll(); return dump(); }, load, resumed: c => whole(() => guarded('a player who is back', () => resumed(c))),
          control: (c, text) => whole(() => guarded(`a control line of ${c.account}`, () => control(c, text))), events: EVENTS, status, setLastRace,
-         whole, humans, readyOf, gameChat, chatTo, broadcastGame, ctl: (c, text) => ctlSend(c.rinfo, text),
+         whole, humans, readyOf, gameChat, chatTo, broadcastGame,
          faults: () => faults };
 }
