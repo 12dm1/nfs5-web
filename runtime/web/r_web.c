@@ -112,7 +112,7 @@ static int g_filter = 1, g_clamp_s = 1, g_clamp_t = 1; static float g_lodbias;
 static int g_clip[4], g_clipvalid;
 /* textures */
 #define MAX_TEX 8192
-typedef struct { int used, w, h, fmt, levels, cutout, keyed, seg, paint, lane; } Tex;     /* paint: 1 a car's paint page, 2 its glass page (pu_paint.c) */
+typedef struct { int used, w, h, fmt, levels, cutout, keyed, seg, paint, lane; uint64_t sum, paint_sum; } Tex;     /* paint: 1 a car's paint page, 2 its glass page (pu_paint.c); sum: UP1 below */
 static Tex g_tex[MAX_TEX];
 static int g_bound;             /* slot + 1, 0 none */
 #define LFB_SLOT (MAX_TEX - 1)
@@ -1445,8 +1445,22 @@ static void tex_write(int slot, int level, int x, int y, int w, int h, const uin
     c[0] = C_TEX_WRITE; c[1] = (uint32_t)slot + 1; c[2] = (uint32_t)level; c[3] = (uint32_t)x; c[4] = (uint32_t)y; c[5] = (uint32_t)w; c[6] = (uint32_t)h; c[7] = g_nup;
     g_nup += bytes;
 }
+/* UP1 (docs/tasks/UP1-texture-uploads.md): the menus give the driver the same pictures again and again, up to 2000 levels a second. A picture
+ * its texture already holds is not sent: sum is that of the last whole one, 0 = not known (new, or a part of it was written).
+ * TEXSAME=0: all of them are sent */
+static uint64_t pixel_sum(const void *px, size_t bytes){
+    static int on = -1; if (on < 0){ const char *e = getenv("TEXSAME"); on = !(e && *e == '0'); }
+    if (!on) return 0;
+    const uint8_t *p = px; uint64_t s = 0x9E3779B97F4A7C15ull ^ bytes, v;
+    for (; bytes >= 8; p += 8, bytes -= 8){ memcpy(&v, p, 8); s = (s ^ v) * 0xD6E8FEB86659FD93ull; s ^= s >> 32; }
+    if (bytes){ v = 0; memcpy(&v, p, bytes); s = (s ^ v) * 0xD6E8FEB86659FD93ull; s ^= s >> 32; }
+    return s ? s : 1;
+}
 static void upload_chain(int slot, uint32_t *mip0){
     int w = g_tex[slot].w, h = g_tex[slot].h;
+    const uint64_t sum = pixel_sum(mip0, (size_t)w * (size_t)h * 4u);
+    if (sum && sum == g_tex[slot].sum) return;
+    g_tex[slot].sum = sum;
     const int levels = g_tex[slot].levels;
     tex_write(slot, 0, 0, 0, w, h, mip0);
     if (levels <= 1) return;
@@ -1744,7 +1758,9 @@ void r_tupdate(uint32_t t, uint32_t data, int palette){
       if (gl && w <= 128 && w == h && (g_tex_mean[slot] >> 24) < 0xC0)
           fprintf(stderr, "[glass] slot %d tex %08x %dx%d fmt %d mean %06x a%02x: paint %d\n", slot + 1, data, w, h, g_tex[slot].fmt,
                   g_tex_mean[slot] & 0xFFFFFF, g_tex_mean[slot] >> 24, g_tex[slot].paint); }
-    if (g_tex[slot].paint || had){
+    const uint64_t psum = g_tex[slot].paint ? pixel_sum(rg, bytes) : 0, pwas = g_tex[slot].paint_sum;
+    g_tex[slot].paint_sum = psum;
+    if ((g_tex[slot].paint || had) && !(psum && had && psum == pwas)){
         if (g_tex[slot].seg == g_seg_serial || g_nup + bytes > UP_BYTES) seg_publish(0);
         cmd_room(6);
         if (g_tex[slot].paint) memcpy(g_up + g_nup, rg, bytes);
@@ -1782,6 +1798,7 @@ void r_tupdaterect(uint32_t t, int mip, int x, int y, int rw, int rh, int pitch,
     if (rw <= 0 || rh <= 0) return;
     uint32_t *rgba = malloc((size_t)rw * rh * 4);
     for (int r = 0; r < rh; r++) to_rgba(g_mem + data + (uint32_t)(r * pitch), rgba + r * rw, rw, 1, sf);
+    g_tex[slot].sum = 0;
     tex_write(slot, mip, x, y, rw, rh, rgba);
     free(rgba);
     if (mip == 0 && g_tex[slot].levels > 1){ cmd_room(3); g_cmd[g_ncmd++] = C_TEX_GENMIPS; g_cmd[g_ncmd++] = (uint32_t)slot + 1; }

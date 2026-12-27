@@ -9,7 +9,8 @@ const VSIZE = 48, VERTEX_BUFFER = 24 << 20, UBO_ALIGN = 256, UBO_SLOTS = 65536 /
 import { gfxLines, gfxSamples } from '../quality';
 import { tune, loadTune, mountTunePanel } from './tune';
 import { GpuTimer } from './gputime';
-import type { GameSide } from './perf';
+import { RACE, type GameSide } from './perf';
+import { Uploads } from './upload';
 
 const SHADER = /* wgsl */`
 struct U { screen: vec2f, alphaRef: f32, depthBias: f32, fogColor: vec4f, fogDensity: f32, fogScale: f32, hard: f32, lodBias: f32, em: vec4f,
@@ -733,7 +734,7 @@ function fitTarget(lw: number, lh: number, scale: number): [number, number] {
   return [Math.max(2, Math.round(h * aspect / 2) * 2), h];
 }
 
-export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; /** TOD2: the next frame, once */ grab: ((px: ArrayBuffer, w: number, h: number) => void) | null; shotVideo: boolean; onDeviceLost: ((msg: string) => void) | null; }
+export interface RendererStats { jsSum: number; jsMax: number; gapMax: number; slow: number; submitMax: number; frames: number; segments: number; draws: number; lastDraws: number; lastVerts: number; textures: number; timer: GpuTimer | null; gaps: Uint32Array; jsAll: number; setScale(s: number): void; game: GameSide; adapter: string; rafs: number; blocked: number; doneSum: number; W: number; H: number; shots: Map<number, ArrayBuffer>; shotNext: boolean; /** TOD2: the next frame, once */ grab: ((px: ArrayBuffer, w: number, h: number) => void) | null; shotVideo: boolean; onDeviceLost: ((msg: string) => void) | null; /** for the error reports */ where(): { stage: string; track: string; up: string }; }
 
 export async function attachRenderer(memory: WebAssembly.Memory, ptr: number, canvas: HTMLCanvasElement, log: (s: string) => void, wantShots: number[] = [], gpuLoad = 0, glare = true) {
   if (!navigator.gpu) throw new Error('this browser has no WebGPU');
@@ -930,7 +931,8 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
   };
 
   const white = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-  queue.writeTexture({ texture: white }, new Uint8Array([255, 255, 255, 255]), { bytesPerRow: 4 }, [1, 1]);
+  const uploads = new Uploads(device);
+  uploads.write(white, 0, 0, 0, 1, 1, 4, new Uint8Array([255, 255, 255, 255]), 0); uploads.flush();
   interface T { id?: number; tex: GPUTexture; groups: Map<number, GPUBindGroup>; levels: number; paint?: GPUTexture }
   const textures = new Map<number, T>();
   const whiteT: T = { tex: white, groups: new Map(), levels: 1 };
@@ -1024,6 +1026,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     p.setPipeline(bp.comp); p.setBindGroup(0, bloomGroups.comp); for (let k = 0; k < 16; k++) p.draw(3); p.end();
   };
   const genMips = (t: T) => {
+    uploads.flush();
     const enc = device.createCommandEncoder();
     for (let l = 1; l < t.levels; l++) {
       const pass = enc.beginRenderPass({ colorAttachments: [{ view: t.tex.createView({ baseMipLevel: l, mipLevelCount: 1 }), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
@@ -1044,7 +1047,9 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     game: { display: us => { ring[39] = us; }, flags: () => Atomics.load(ring, 34), frames: () => ring[32], workUs: () => ring[33],
             track: () => { let t = ''; for (let i = 0; i < 16; i++) { const c = ring[35 + (i >> 2)] >> (i & 3) * 8 & 255; if (!c) break; t += String.fromCharCode(c); } return t.replace(/[^\w-]/g, ''); } },
     adapter: [info?.vendor, info?.architecture, info?.description].filter(Boolean).join(' ') || '?', rafs: 0, blocked: 0, doneSum: 0, W, H, shots: new Map(), shotNext: false, grab: null, shotVideo: new URLSearchParams(location.search).has('shotvideo'),
-    onDeviceLost: null };
+    onDeviceLost: null,
+    // the race's mode is wider than the menus' 640 x 480 and comes with its loading screen; the race's flag with its first frame
+    where: () => { const race = !!(stats.game.flags() & RACE); return { stage: race ? 'race' : lw > 640 ? 'loading' : 'menu', track: race ? stats.game.track() : '', up: uploads.recent() }; } };
   onDeviceLost = msg => stats.onDeviceLost?.(msg);
   const shotSet = new Set(wantShots);
   let lw = 640, lh = 480;
@@ -1144,7 +1149,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
         case C.TEX_WRITE: {
           const id = cmd[i], level = cmd[i + 1], x = cmd[i + 2], y = cmd[i + 3], w = cmd[i + 4], h = cmd[i + 5], ofs = cmd[i + 6]; i += 7;
           const t = textures.get(id);
-          if (t) queue.writeTexture({ texture: t.tex, mipLevel: level, origin: [x, y] }, mem as unknown as ArrayBuffer, { offset: upPtr + ofs, bytesPerRow: w * 4, rowsPerImage: h }, [w, h]);
+          if (t) uploads.write(t.tex, level, x, y, w, h, 4, mem, upPtr + ofs);
           break; }
         case C.PAINT: {
           const id = cmd[i], w = cmd[i + 1], h = cmd[i + 2], ofs = cmd[i + 3]; i += 4;
@@ -1154,7 +1159,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
             t.paint = undefined;
             if (w) {
               t.paint = device.createTexture({ size: [w, h], format: 'rg8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-              queue.writeTexture({ texture: t.paint }, mem as unknown as ArrayBuffer, { offset: upPtr + ofs, bytesPerRow: w * 2, rowsPerImage: h }, [w, h]);
+              uploads.write(t.paint, 0, 0, 0, w, h, 2, mem, upPtr + ofs);
             }
             t.groups.clear();
             for (const o of textures.values()) if (o !== t) for (const k of [...o.groups.keys()]) if (k >= 4096) o.groups.delete(k);
@@ -1272,6 +1277,7 @@ struct MRT { @location(0) c: vec4f, @location(1) g: vec4f };
     }
     const timed = present && timer ? timer.frame(enc) : null;
     const ts = performance.now();
+    uploads.flush();
     queue.submit([enc.finish()]);
     timed?.();
     const te = performance.now();
