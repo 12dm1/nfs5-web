@@ -27,7 +27,7 @@ painted into it.
 - `selectionboxwidth` does not have to change: the open list takes the box's width.
 - Before this the room list knew nothing of the time: `gameEntry` in `web/online/netgather.mjs` has the creator's settings in
   `game.setup`; bit 1 of +0x37 is free.
-- Bug, fixed in the tree and not deployed: `runtime/pu_lobby.c` compared 15 letters of TRACKDIRECTION in place of 14, so the
+- Bug, fixed (released 2026-12-27): `runtime/pu_lobby.c` compared 15 letters of TRACKDIRECTION in place of 14, so the
   joiner's page never said "forward, night".
 - The choice is one for all day tracks and one for Monte Carlo, and it is kept in the player's profile (the game saves every
   list accessor).

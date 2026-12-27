@@ -1427,15 +1427,19 @@ function drop(key) {
 // CONN: a planned restart (a deploy): everything the lobby knows, for the next process (vnet.mjs). The object graph as it is
 // (v8.serialize keeps Maps, Buffers and who is whose); timers stop here, a connection is its address there.
 function dump() {
+  const bare = c => { if (!c || !c.rinfo || !('tab' in c.rinfo)) return; const { tab, ...r } = c.rinfo; c.rinfo = { ...r, vip: tab ? tab.vip : 0 }; };
   for (const c of clients.values()) {
     if (c.game && c.game.waiting) leaveRoom(c, c.game, true);
-    const { tab, ...r } = c.rinfo; c.rinfo = { ...r, vip: tab ? tab.vip : 0 };
+    bare(c);
   }
+  // the author of a chat line may have left long ago: his closed connection cannot be kept, and it cost everybody the whole state (2026-12-27)
+  const chat = chatHistory.map(h => ({ ...h, from: [...clients.values()].includes(h.from) ? h.from : null }));
   for (const g of new Set([...games.values(), ...[...clients.values()].map(c => c.game).filter(Boolean)])) {     // also the games of the detached
     for (const t of ['clock', 'watch', 'frameTimer']) { if (g[t]) clearInterval(g[t]); g[t] = null; }
+    for (const m of [g.host, ...(g.members || []), ...(g.order || [])]) bare(m);
     if (g.tournament) { const { def, race, entrants, left, results, done } = g.tournament; g.tournament = { id: def.id, race, entrants, left, results, done }; }
   }
-  return { clients, games, chatHistory, next: [nextMemberId, nextGameId, nextBotId], lastRaceAt };
+  return { clients, games, chatHistory: chat, next: [nextMemberId, nextGameId, nextBotId], lastRaceAt };
 }
 function load(d, tabOf) {
   for (const [k, c] of d.clients) { c.lastSeen = Date.now(); if (c.rinfo.vip) c.rinfo.tab = tabOf(c.rinfo.vip); clients.set(k, c); }

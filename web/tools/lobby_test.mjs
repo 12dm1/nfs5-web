@@ -7,6 +7,7 @@
 // looks at that state. Exit code 0 = all passed.
 import { createNetGather } from '../online/netgather.mjs';
 import fs from 'node:fs';
+import v8 from 'node:v8';
 import os from 'node:os';
 import path from 'node:path';
 import { createMatch, cleanWho, T as TIMES } from '../online/match.mjs';
@@ -710,6 +711,14 @@ test('overlay: the file of the counts and the report', () => {
 
 test('overlay: names', () => {
   for (const [n, e] of [['Max', 'Max'], ['F.u.c.k', 'A player'], ['sh1thead', 'A player'], ['Player', 'A player'], ['', 'A player'], ['Jeb', 'Jeb'], ['Хуйло', 'A player'], ['911fan', '911fan']]) same(cleanWho(n), e, n);
+});
+
+test('a planned restart: a line of somebody who has left does not cost the state', w => {
+  const tab = n => Object.assign(w.page(n, { where: 'room' }), { late() { return 0; } });                    // vnet.mjs's record of a page has functions
+  const gone = w.client('Gone', tab('Gone')); gone.say('hello'); check(w.ng.dump, 'no dump');
+  w.ng.drop(gone.key); const h = w.client('Host', tab('Host')), g = h.create(PVE, RACER), m = w.client('Max', tab('Max')); m.enter(g); m.say('hi');
+  const d = v8.deserialize(v8.serialize(w.ng.dump()));
+  same(d.clients.size, 2, 'players'); same(d.games.size, 1, 'rooms'); check(d.chatHistory.some(x => x.text === 'hello' && !x.from), 'the line of the one who left');
 });
 
 test('overlay: a restart keeps what a room is', w => {
