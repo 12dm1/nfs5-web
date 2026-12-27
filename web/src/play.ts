@@ -358,11 +358,17 @@ void refresh();
     try {
       const r = await fetch('/now.json', { cache: 'no-store' });
       if (!r.ok) return;
-      const v = await r.json() as { playing: number; online: number | null; lastRace: number | null };
+      const v = await r.json() as { playing: number; online: number | null; ready?: number | null; open?: number | null; lastRace: number | null };
       $('now-play').textContent = String(v.playing);
       $('now-play').parentElement!.classList.toggle('live', v.playing > 0);
       $('now-on').textContent = v.online === null ? '-' : String(v.online);
       $('now-on').parentElement!.classList.toggle('live', (v.online ?? 0) > 0);
+      for (const [id, n] of [['now-ready', v.ready], ['now-open', v.open]] as const) {
+        const w = $(id).parentElement!;
+        w.hidden = n === null || n === undefined;
+        $(id).textContent = String(n ?? 0); w.classList.toggle('live', (n ?? 0) > 0);
+      }
+      $('now-on').parentElement!.hidden = typeof v.ready === 'number';           // an older online server: how many are signed in, in place of the two
       $('now-last-w').hidden = v.lastRace === null;
       if (v.lastRace !== null) $('now-last').textContent = ago(v.lastRace);
       $('now-last-w').classList.toggle('live', v.lastRace !== null && v.lastRace < 600);

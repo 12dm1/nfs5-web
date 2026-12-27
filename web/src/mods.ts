@@ -15,7 +15,23 @@ export const MODS: Mod[] = [
     text: 'Metallic paint with clear coat and sun glints, real glass and rims. Off: the original look of the cars.' },
   { id: 'reflections', name: 'Live reflections', needs: 'paint', off: { CUBE: '0' },   // runtime/pu_cube.c
     text: 'Cars mirror the track around them as you drive. Off: the fixed reflection of the original game; easier on a slow computer.' },
+  { id: 'online', name: 'Online overlay', off: {},                            // web/src/online.ts; kept with its own choices (readOnline)
+    text: 'Shows how many players are in the game and tells you when somebody wants to race online. Off: the game never asks you.' },
 ];
+
+/** ON3: what the player chose for the online overlay. yes: undefined = he was not asked yet. id: a random number of this browser for the counts
+ *  (web/online/stats.mjs); min: with a mouse the overlay is a small button; note: changed in the Mods window, the game's next start has it counted */
+export interface OnlineChoice { yes?: boolean; join: boolean; races: boolean; min?: boolean; id?: string; note?: 'left' | 'back' }
+const ONLINE = 'nfs5.online';
+export function readOnline(): OnlineChoice {
+  let k: Record<string, unknown> = {};
+  try { const v = JSON.parse(localStorage.getItem(ONLINE) ?? 'null') as unknown; if (v && typeof v === 'object') k = v as Record<string, unknown>; } catch { /* storage off, or not ours */ }
+  return { ...(typeof k.yes === 'boolean' ? { yes: k.yes } : {}), join: k.join === true, races: k.races !== false, ...(k.min === true ? { min: true } : {}),
+    ...(typeof k.id === 'string' && /^[0-9a-f]{16}$/.test(k.id) ? { id: k.id } : {}), ...(k.note === 'left' || k.note === 'back' ? { note: k.note } : {}) };
+}
+export function saveOnline(c: OnlineChoice): boolean {
+  try { localStorage.setItem(ONLINE, JSON.stringify(c)); return true; } catch { return false; }
+}
 
 const KEY = 'nfs5.mods';
 /** which mods are on, by id */
@@ -23,11 +39,13 @@ export function readMods(): Record<string, boolean> {
   let kept: unknown = null;
   try { kept = JSON.parse(localStorage.getItem(KEY) ?? 'null'); } catch { /* storage off, or not ours */ }
   const k = (kept && typeof kept === 'object' ? kept : {}) as Record<string, unknown>;
-  return Object.fromEntries(MODS.map(m => [m.id, k[m.id] !== false]));
+  return Object.fromEntries(MODS.map(m => [m.id, m.id === 'online' ? readOnline().yes !== false : k[m.id] !== false]));
 }
 /** false: this browser keeps nothing (a private window) */
 export function saveMods(on: Record<string, boolean>): boolean {
-  const off = MODS.filter(m => on[m.id] === false).map(m => [m.id, false]);
+  const o = readOnline();
+  if (on.online !== undefined && on.online !== (o.yes !== false) && !saveOnline({ ...o, yes: on.online, join: on.online && o.join, note: o.note ? undefined : on.online ? 'back' : 'left' })) return false;
+  const off = MODS.filter(m => m.id !== 'online' && on[m.id] === false).map(m => [m.id, false]);
   try {
     if (off.length) localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(off))); else localStorage.removeItem(KEY);
     return true;

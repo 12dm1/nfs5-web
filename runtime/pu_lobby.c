@@ -1,5 +1,5 @@
 /* HPNET1 (user 2026-12-25): the online lobby's list of games shows which one races, and joining it says to wait.
- *  - The server puts 1 at +37h of a game's record while its race runs (web/online/netgather.mjs gameEntry; the byte is unused
+ *  - The server puts 1 at +37h of a game's record while its race runs (2: a private lobby, runtime/pu_online.c) (web/online/netgather.mjs gameEntry; the byte is unused
  *    in the stock record).
  *  - The list's last column (004BA030) is the game's state instead of its version, which is the same for everybody here:
  *    open, racing, full. The heading (string 16315 of udpip.lay) is "STATUS".
@@ -35,9 +35,9 @@ uint32_t pu_guest_call(CPU *c, uint32_t fn, uint32_t ecx, const uint32_t *args, 
 #define STR_TIME   30196u
 #define REC_DAMAGE 0x20u              /* the race's settings (005D1E48..): 00657A2C */
 
-enum { T_STATUS, T_WAIT, T_OPEN, T_RACING, T_FULL, T_DAMAGE, T_TIME, T_MODE, T_COUNT };
+enum { T_STATUS, T_WAIT, T_OPEN, T_RACING, T_FULL, T_DAMAGE, T_TIME, T_MODE, T_PRIVATE, T_COUNT };
 static const char *const k_text[T_COUNT] = { "STATUS", "Race in progress. Please wait a moment and join!", "Open", "Racing", "Full",
-                                              "damage:", "race time:", "Choose the kind of race" };
+                                              "damage:", "race time:", "Choose the kind of race", "Private" };
 static uint32_t g_text[T_COUNT];
 static int g_racing;                  /* the last refusal was for a race that runs */
 static uint32_t g_notice;             /* guest: the text waiting for the lobby screen */
@@ -106,7 +106,7 @@ void sub_004b9da0(CPU *restrict c){
     const uint32_t eax = c->eax, ecx = c->ecx, edx = c->edx;
     const uint32_t rec = game_row((int)pu_guest_call(c, MR32(MR32(acc) + 0x28u), acc, NULL, 0));
     c->eax = eax; c->ecx = ecx; c->edx = edx;
-    if (!rec || !MR8(rec + 0x37)) return;
+    if (!rec || !(MR8(rec + 0x37) & 1u)) return;
     g_racing = 1;
     c->eax |= 1u;
     fprintf(stderr, "[lobby] join refused here: \"%.31s\" is racing\n", (const char *)g_mem + rec + 0x4C);
@@ -144,8 +144,11 @@ static int car_row(CPU *c, uint32_t list, int want){
     return row;
 }
 void sub_004f49f0(CPU *restrict c){
+    void pu_lastcar_set(CPU *c, uint32_t from, uint32_t row);
+    const uint32_t from = MR32(c->esp), row = MR32(c->esp + 4u);
     MR32(c->esp + 4u) = (uint32_t)car_row(c, c->ecx, (int)MR32(c->esp + 4u));
     sub_004f49f0_orig(c);
+    pu_lastcar_set(c, from, row);                         /* the menus' own "first row" (runtime/pu_lastcar.c) */
 }
 void sub_004f4db0(CPU *restrict c){                      /* the row that was picked may be one of them: a profile just loaded */
     const uint32_t list = c->ecx;
@@ -164,7 +167,7 @@ void sub_004f4db0(CPU *restrict c){                      /* the row that was pic
 /* hook 004BA2B4: ebp = the row's version text (record +8C); the row's colour stays (black: the picked row's bar is red) */
 void pu_lobby_row(CPU *c){
     const uint32_t rec = c->ebp - 0x8Cu;
-    const int k = MR8(rec + 0x37) ? T_RACING : MR32(rec + 0x48) >= GAME_FULL ? T_FULL : T_OPEN;
+    const int k = MR8(rec + 0x37) & 1u ? T_RACING : MR32(rec + 0x48) >= GAME_FULL ? T_FULL : MR8(rec + 0x37) & 2u ? T_PRIVATE : T_OPEN;    /* 2: ON3, pu_online.c */
     c->ebp = text(k);
     static int said[T_COUNT];
     if (!said[k]){ said[k] = 1; fprintf(stderr, "[lobby] a game in the list is shown as %s\n", k_text[k]); }

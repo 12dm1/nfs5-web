@@ -1,7 +1,6 @@
 # ON3: seeing who is online
 
-Research 2026-12-27. **Status: the user has decided the overlay's main points (section 6, which overrides section 4), no question is open,
-nothing is built.** A player's request: "Online interface I'd make like in the NFS 2/3/4
+Research 2026-12-27. **Status: built 2026-12-27 as section 6 says (which overrides section 4): `docs/tasks/ON3-online-overlay.md`; released the same day.** A player's request: "Online interface I'd make like in the NFS 2/3/4
 web versions, where you see how many players".
 
 ## 1. What the other sites do (nfs2se.xyz, nfs3.xyz, nfs4.xyz; one author, one code)

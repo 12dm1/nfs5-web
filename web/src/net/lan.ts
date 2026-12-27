@@ -17,10 +17,15 @@ const H = {                           // byte offsets in the mailbox header (net
   txTail: 80, rxHead: 84, rxBell: 88, rxFullDrop: 92, txOfflineDrop: 96,
 };
 const SLOT_BYTES = 1536, SLOT_HDR = 32, MAX_PAYLOAD = 1472;
-const KIND_HELLO = 0x40;
+const KIND_HELLO = 0x40, KIND_MATCH = 0x50;
 const PAGE_CONNECTING = 1, PAGE_ONLINE = 2, PAGE_OFFLINE = 3;
 
-export interface LanStats { sent: number; received: number; state: string; vip: string; breaks: number; lost: number }
+export interface LanStats {
+  sent: number; received: number; state: string; vip: string; breaks: number; lost: number;
+  /** ON3, the online overlay's talk with web/online/match.mjs (kind 0x50, JSON text): to the server (false: not connected), from it, and
+   *  after every new connection */
+  say?: (text: string) => boolean; heard?: (text: string) => void; up?: () => void;
+}
 
 // Raise it with every change of what the games say to each other (car states, police, pursuit, setup records): the server
 // keeps pages with different numbers out of one race (netgather.mjs formatOf).
@@ -132,8 +137,10 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
       if (same && ws) { let n = 0; for (const l of kept.values()) for (const x of l) { ws.send(x.f); n++; } for (const f of lines) { ws.send(f); n++; } if (n) log(`[lan] ${n} messages again`); }
       if (!same) kept.clear();
       lines = [];
+      stats.up?.();
       return;
     }
+    if (b[0] === KIND_MATCH) { stats.heard?.(new TextDecoder().decode(b.slice(16))); return; }
     if (b[0] === 1 && b.length === 17 && b[16] === 0x2a) { talks = true; logins.add((b[14] << 8) | b[15]); if (heard - was < 2000) silentMs = SILENT_MS; }
     confirmed(b);
     const n = b.length - 16;
@@ -171,6 +178,13 @@ export function attachLan(memory: WebAssembly.Memory, ptr: number, log: (s: stri
     }
     set(H.txTail, tail);
   }
+  stats.say = text => {
+    if (!ws || ws.readyState !== WebSocket.OPEN || stats.state !== 'online') return false;
+    const t = new TextEncoder().encode(text), f = new Uint8Array(16 + t.length);
+    f[0] = KIND_MATCH; new DataView(f.buffer).setUint32(4, get(H.vip)); f.set(t, 16);
+    ws.send(f);
+    return true;
+  };
   // wait for C's tx_bell; also look every 20 ms (an Atomics.waitAsync wake can be late on some browsers)
   async function pump() {
     for (;;) {

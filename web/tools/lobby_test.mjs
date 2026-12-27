@@ -6,6 +6,11 @@
 // start barrier's bits, the setup records per slot, the game list, the chat. A test plays the messages the game sends and
 // looks at that state. Exit code 0 = all passed.
 import { createNetGather } from '../online/netgather.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createMatch, cleanWho, T as TIMES } from '../online/match.mjs';
+import { createStats, readEvents, report } from '../online/stats.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i >= 0 ? process.argv[i + 1] : d; };
 const DATA = arg('data', 'M:/Games/nfs5_clean') + '/FEData/Data/', CARS = arg('cars', 'M:/Games/nfspu_nglide/_mod/netserver/cars.json');
@@ -18,8 +23,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function world() {
   const logs = [], ctl = [], boxes = new Map();
+  // ON3: the pages (tabs) with the overlay, on a clock of the test's own
+  const pages = [], stats = []; let time = 1e6, vips = 1;
+  const match = createMatch({
+    stat: e => stats.push(e),
+    tabs: () => pages, games: { get: id => ng.games.get(id), values: () => ng.games.values() }, humans: g => ng.humans(g), log: l => { logs.push(l); if (VERBOSE) console.log('    |', l); },
+    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ctl: (c, text) => ng.ctl(c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
+    send: (t, v) => t.inbox.push(v), now: () => time, random: () => 0.4,
+  });
   const ng = createNetGather({
-    log: l => { logs.push(l); if (VERBOSE) console.log('    |', l.slice(0, 170)); },
+    match, log: l => { logs.push(l); if (VERBOSE) console.log('    |', l.slice(0, 170)); },
     carFile: DATA + 'nfs5.car', trnFile: DATA + 'nfs5.trn', carsJson: CARS,
     ctlSend: (r, t) => ctl.push([r.port, t]),
     transmit: (r, pkt) => { const c = boxes.get(r.port); if (c) c.receive(Buffer.from(pkt)); },
@@ -130,7 +143,23 @@ function world() {
     }
     return true;
   }
-  return { settle, ng, client, logs, ctl, barrier, bots: g => g.members.filter(m => m.bot) };
+  /** a page with the overlay on; me: what differs from somebody in the main menu who only said yes */
+  function page(name, me = {}) {
+    const t = { vip: vips++, proto: 1, inbox: [], me: { yes: true, join: false, ask: true, races: true, act: true, hid: false, where: 'menu', name, id: vips.toString(16).padStart(16, '0'), ...me } };
+    t.is = v => { Object.assign(t.me, v); match.message(t, { t: 'me', ...t.me }); };
+    t.last = kind => t.inbox.filter(v => v.t === kind).at(-1);
+    t.answer = a => match.message(t, { t: 'ans', id: t.last('offer').id, a });
+    /** what its game does after "go": signs in, makes a room or joins it */
+    t.arrive = car => {
+      const g = t.last('go'); t.c = client(name, t); t.is({ where: 'room' });
+      if (g.game) t.c.enter(ng.games.get(g.game), car || RACER); else t.game = t.c.create(PVE, car || RACER, 'Quick race');
+      return t.c;
+    };
+    pages.push(t); t.is({});
+    return t;
+  }
+  const pass = ms => { for (let s = 0; s < ms; s += 1000) { time += 1000; ng.whole(() => match.tick()); settle(); } };
+  return { stats, page, pass, match, pages, settle, ng, client, logs, ctl, barrier, bots: g => g.members.filter(m => m.bot) };
 }
 
 const tests = [];
@@ -450,6 +479,13 @@ test('the others go on without a player who stays in the race', w => {
   same(j.slot, -2, 'his slot'); check(j.chat.some(t => /went on without you/.test(t)), 'no reason for him');
   check(listed(w, g), 'the game is gone from the list when he comes back'); check(g.racing, 'the race of the others ended');
 });
+// his page empties his own car's name when it opens after a race, and does not write it again
+test('the creator has his own car in the list again after a race', w => {
+  const h = w.client('h'), j = w.client('j'), g = h.create(PVE, RACER), b = Buffer.from('911 Turbo *\0'), text = (slot, t) => { const d = Buffer.alloc(12 + t.length); d[0] = 0xbc; d.writeUInt32LE(NAME, 4); d.writeUInt32LE(slot, 8); t.copy(d, 12); return d; };
+  h.raw(text(h.slot, b)); j.enter(g, 82); h.msg(0xb3); w.barrier([h, j]);
+  j.toMenu(); j.joinScreen(82); h.toMenu(); (h.info.get(h.slot) || h.info.set(h.slot, {}).get(h.slot))[NAME] = ''; h.createScreen(PVE, RACER);
+  same(h.info.get(h.slot)[NAME], '911 Turbo *', "the creator's car");
+});
 test('eject a player who is still in the race; the game stays when he closes', w => {
   const h = w.client('h'), j = w.client('j'), g = h.create(PVE, RACER);
   j.enter(g, 82); const slot = j.slot;
@@ -517,6 +553,168 @@ test('a page from before the update is asked to reload', w => {
   const before = w.ng.games.size; old.msg(0xb4); const x = Buffer.alloc(4 + 0x4c); x[0] = 0xb4; x.write('mine~3.2', 4 + 0x14, 'latin1'); old.raw(x);
   same(w.ng.games.size, before, 'games after the old page\'s CREATE');
   const pc = w.client('pc'); check(pc.games.has(g.id), 'a PC (no page) does not see the game');
+});
+
+// ---- ON3: the online overlay (web/online/match.mjs) ----
+const said = (c, re) => c.chat.filter(l => re.test(l)).length;
+
+test('overlay: two who want to race get a room from the server, and it starts by itself', w => {
+  const max = w.page('Max', { join: true }), anna = w.page('Anna', { join: true });
+  w.pass(1000);
+  same(max.last('offer').kind, 'found', 'the window of the first'); same(anna.last('offer').kind, 'found', 'the window of the second');
+  same(max.last('offer').who, 'Anna', 'who was found');
+  same(JSON.stringify(max.last('n')), JSON.stringify({ t: 'n', game: 2, ready: 2, open: 0 }), 'the numbers');
+  max.answer('yes'); same(max.last('go').game, 0, 'the first makes the room');
+  anna.answer('yes'); check(anna.last('wait') && !anna.last('go'), 'the second waits for the room');
+  const h = max.arrive();
+  same(anna.last('go').game, max.game.id, 'the second is sent to the room');
+  const j = anna.arrive(); j.set(READY, j.slot, 0);
+  w.pass(1000); same(said(h, /starts in 60 seconds/), 1, 'the first line of the start');
+  same(max.last('n').open, 1, 'open rooms');
+  w.pass(30000); same(said(j, /starts in 30 seconds/), 1, '30 s'); check(!w.ctl.some(x => x[1] === 'room start'), 'started too early');
+  w.pass(27000); check(w.ctl.some(x => x[0] === j.port && x[1] === 'room ready'), 'the joiner is not called back to the room\'s page');
+  w.pass(4000); same(w.ctl.filter(x => x[0] === h.port && x[1] === 'room start').length, 1, 'starts');
+  h.msg(0xb3); same(max.game.racing, true, 'the race runs');
+  w.pass(5000); same(w.ctl.filter(x => x[1] === 'room start').length, 1, 'starts while the race runs');
+});
+
+test('overlay: READY of everybody makes the start earlier, who comes late gets 15 s', w => {
+  const a = w.page('A', { join: true }), b = w.page('B', { join: true });
+  w.pass(1000); a.answer('yes'); const h = a.arrive(); w.pass(1000); b.answer('yes'); const j = b.arrive(); j.set(READY, j.slot, 0);
+  w.pass(3000); j.set(READY, j.slot, 1); w.pass(1000);
+  same(said(h, /Everybody is ready. Race starts in 10 seconds/), 1, 'the early start');
+  w.pass(5000);
+  const c = w.page('C', { join: true }); w.pass(1000); c.answer('yes'); same(c.last('go').game, a.game.id, 'the third goes to the open room'); c.arrive();
+  w.pass(1000); same(said(h, /A new player is here. Race starts in 15 seconds/), 1, 'the late one');
+  check(!w.ctl.some(x => x[1] === 'room start'), 'started without the late one\'s 15 s');
+  w.pass(16000); check(w.ctl.some(x => x[1] === 'room start'), 'no start');
+});
+
+test('overlay: one left stops the start; a start that does not come is tried again, then asked for', w => {
+  const a = w.page('A', { join: true }), b = w.page('B', { join: true });
+  w.pass(1000); a.answer('yes'); const h = a.arrive(); w.pass(1000); b.answer('yes'); let j = b.arrive();
+  w.pass(5000); j.msg(0xba); b.is({ where: 'lobby', join: false }); w.pass(2000);
+  same(said(h, /the start is stopped/), 1, 'the line'); w.pass(60000); check(!w.ctl.some(x => x[1] === 'room start'), 'started alone');
+  j.enter(a.game, RACER); b.is({ where: 'room' }); w.pass(130000);
+  same(w.ctl.filter(x => x[1] === 'room start').length, TIMES.tries, 'tries'); same(said(h, /please press START RACE/), 1, 'the request');
+});
+
+test('overlay: who is asked, who is not', w => {
+  const max = w.page('Max', { join: true }), menu = w.page('Menu'), racer = w.page('Racer', { where: 'race' });
+  const no = [w.page('No', { yes: false }), w.page('Career', { where: 'career' }), w.page('Limit', { ask: false }), w.page('Away', { act: false }), w.page('Tab', { hid: true }), w.page('Quiet', { where: 'race', races: false })];
+  w.pass(3000);
+  same(menu.last('offer').kind, 'ask', 'in the menu'); same(menu.last('offer').who, 'Max', 'who wants to race'); same(racer.last('offer').kind, 'line', 'in a race');
+  for (const p of no) check(!p.last('offer') && !p.last('call'), `${p.me.name} was asked`);
+  check(!max.last('offer'), 'Max got a window without an answer');
+  check(!no[0].last('n'), 'numbers to somebody who said no');
+  menu.answer('yes'); same(menu.last('go').game, 0, 'she makes the room'); menu.arrive(); w.pass(1000);
+  same(max.last('offer').kind, 'found', 'Max is told'); max.answer('yes'); same(max.last('go').game, menu.game.id, 'he goes there');
+  same(said(menu.c, /Max is coming/), 1, 'the line');
+});
+
+test('overlay: "Not now" ends it for the others, too', w => {
+  const a = w.page('A', { join: true }), b = w.page('B', { join: true });
+  w.pass(1000); b.answer('no'); w.pass(1000);
+  same(a.last('off').id, a.last('offer').id, 'the other\'s window'); same(a.last('off').why, 'gone', 'why');
+  const n = b.inbox.filter(v => v.t === 'offer').length; w.pass(60000); same(b.inbox.filter(v => v.t === 'offer').length, n, 'asked again too early');
+  w.pass(70000); same(b.inbox.filter(v => v.t === 'offer').length, n + 1, 'asked after the pause');
+});
+
+test('overlay: away and wants to race: a sound, the window when he is back', w => {
+  const a = w.page('A', { join: true, hid: true, act: false }), b = w.page('B', { join: true });
+  w.pass(5000); same(a.inbox.filter(v => v.t === 'call').length, 1, 'sounds'); check(!a.last('offer') && !b.last('offer'), 'a window without him');
+  a.is({ hid: false, act: true }); w.pass(1000); same(a.last('offer').kind, 'found', 'the window'); same(b.last('offer').kind, 'found', 'the other\'s');
+});
+
+test('overlay: a room somebody made: told in 10 s, the count, sorry', w => {
+  const host = w.page('Host', { where: 'room' }), m = [w.page('M1'), w.page('M2')], r = w.page('R', { where: 'race' });
+  const h = w.client('Host', host); h.create(PVP, RACER, 'Mine');
+  w.pass(3000); same(said(h, /told in 10 seconds. Friends only\? Settings, Private Lobby/), 1, 'the first line'); w.pass(4000);
+  host.is({ where: 'sub' }); w.pass(20000); check(!m[0].last('offer'), 'told while he is in the settings');
+  host.is({ where: 'room' }); w.pass(8000); for (const p of m) same(p.last('offer').kind, 'ask', 'asked');
+  w.pass(1000); same(said(h, /2 players were asked. 1 more is racing, we ask them after the finish/), 1, 'the count');
+  m[0].answer('no'); m[1].answer('no'); r.answer('late'); w.pass(45000);
+  same(said(h, /Sorry, nobody is ready to play online right now/), 1, 'sorry'); same(said(h, /stays open, we will call you/), 1, 'it stays open');
+  const late = w.page('Late', { join: true }); w.pass(1000); same(late.last('offer').kind, 'found', 'who comes later'); late.answer('yes'); late.arrive();
+  same(host.last('joined').who, 'Late', 'the creator is told'); w.pass(90000); check(!w.ctl.some(x => x[1] === 'room start'), 'his own room starts by itself');
+});
+
+test('overlay: a room somebody made and nobody is there', w => {
+  const host = w.page('Host', { where: 'room' }), h = w.client('Host', host); h.create(PVE, RACER);
+  w.pass(60000); same(said(h, /Nobody else is in the game right now/), 1, 'the line'); same(said(h, /told in 10 seconds|Sorry/), 0, 'the others');
+});
+
+test('overlay: a private lobby', w => {
+  const host = w.page('Host', { where: 'room' }), x = w.page('X', { join: true }), h = w.client('Host', host), g = h.create(PVE, RACER);
+  w.ng.control(h.obj(), 'private 1'); w.pass(30000);
+  same(said(h, /nobody will be asked. Code: ([A-HJ-NP-Z])([A-HJ-NP-Z])/), 1, 'the code'); check(!x.last('offer'), 'somebody was asked'); same(x.last('n').open, 0, 'open rooms');
+  const j = w.client('X', x); same(j.games.get(g.id).racing, 2, 'the mark in the list');
+  j.msg(0xb6, g.id); same(w.ng.humans(g).length, 1, 'came in without the code');
+  const code = c => { w.match.message(x, { t: 'code', game: g.id, code: c }); return x.last('code'); };
+  same(code('ZZ').ok, false, 'a wrong code'); same(code(g.m.code.toLowerCase()).ok, true, 'the right one');
+  if (j.obj().game) w.ng.whole(() => 0);
+  const y = w.client('Y', x); y.enter(g, RACER); same(w.ng.humans(g).length, 2, 'with the code');
+  const z = w.page('Z'); for (let i = 0; i < 5; i++) w.match.message(z, { t: 'code', game: g.id, code: 'QQ' });
+  check(z.last('code').wait > 50, 'no pause after five'); w.match.message(z, { t: 'code', game: g.id, code: g.m.code }); same(z.last('code').ok, false, 'the right code in the pause');
+  w.pass(61000); w.match.message(z, { t: 'code', game: g.id, code: g.m.code }); same(z.last('code').ok, true, 'after the pause');
+  w.ng.control(h.obj(), 'private 0'); same(j.games.get(g.id)?.racing ?? 0, 0, 'the mark after No');
+  const pc = w.client('pc'); w.ng.control(h.obj(), 'private 1'); pc.msg(0xb6, g.id); same(w.ng.humans(g).length, 2, 'a PC without a page');
+});
+
+test('overlay: the code again when the creator is back from the settings (his chat is empty then)', w => {
+  const host = w.page('Host', { where: 'room' }), h = w.client('Host', host), g = h.create(PVE, RACER), at = where => { host.is({ where }); w.pass(1500); };
+  const j = w.client('J', w.page('J', { where: 'room' })); j.enter(g, RACER);
+  at('sub'); w.ng.control(h.obj(), 'private 1'); same(said(h, /Code: /), 1, 'in the settings');
+  at('room'); same(said(h, /Code: /), 2, 'back on the page'); same(said(j, /Code: /), 1, 'the other player');
+  w.pass(5000); same(said(h, /Code: /), 2, 'said once a time');
+});
+
+test('overlay: the one who makes the room does not come: the next one does', w => {
+  const a = w.page('A', { join: true }), b = w.page('B', { join: true });
+  w.pass(1000); a.answer('yes'); b.answer('yes'); check(b.last('wait'), 'b does not wait');
+  w.pages.splice(w.pages.indexOf(a), 1); w.pass(1000); same(b.last('go').game, 0, 'the second makes it');
+  w.pass(50000); same(b.last('off').why, 'failed', 'a room that never comes');
+});
+
+test('overlay: what is counted, without names', w => {
+  const max = w.page('Max', { join: true }), anna = w.page('Anna'), own = w.page('Own', { yes: false }), of = e => w.stats.filter(x => x.e === e);
+  max.version = '202601011200'; const ev = (p, e, more) => w.match.message(p, { t: 'ev', e, ...more });
+  ev(max, 'start', { yes: 1, join: true, races: true, touch: false, min: true, name: 'Max', x: 5 });
+  same(JSON.stringify(of('start')[0]), JSON.stringify({ d: max.me.id, e: 'start', yes: 1, join: true, races: true, touch: false, min: true, v: '202601011200' }), 'the start');
+  ev(max, 'offer', {}); ev(max, '__proto__', {}); ev(max, 'left', { from: 'Max' }); same(w.stats.length, 2, 'a page makes up events'); same(JSON.stringify(of('left')[0]), JSON.stringify({ d: max.me.id, e: 'left' }), 'a page writes a text');
+  ev(max, 'min', { on: true, by: 'x' }); same(JSON.stringify(of('min')[0]), JSON.stringify({ d: max.me.id, e: 'min', on: true }), 'made small');
+  w.pass(1000); same(of('offer')[0].k, 'ask', 'Anna is asked'); same(of('offer')[0].d, anna.me.id, 'her number'); w.pass(4000); anna.answer('yes');
+  same(of('ans')[0].a, 'yes', 'her answer'); same(of('ans')[0].ms, 4000, 'how long she thought'); const h = anna.arrive(); same(of('made')[0].auto, true, 'the room');
+  w.pass(1000); w.match.message(max, { t: 'ans', id: max.last('offer').id, a: 'yes', auto: true }); same(of('ans')[1].auto, true, 'the countdown'); max.arrive(); same(of('in')[0].via, 'offer', 'Max comes in');
+  const j = w.client('Own', own); j.enter(anna.game, RACER); same(of('in')[1].via, 'self', 'one from the list'); same(of('in')[1].d, own.me.id, 'his number, he refused the overlay');
+  h.msg(0xb3); same(of('race').length, 1, 'races'); same(of('race')[0].n, 3, 'players'); same(of('race')[0].ds.length, 3, 'their numbers'); same(of('race')[0].auto, false, 'the creator pressed START');
+  check(!/Max|Anna|Own|10\.77/.test(JSON.stringify(w.stats)), 'a name in the counts');
+  for (let i = 0; i < 500; i++) ev(max, 'panel'); check(of('panel').length < 200, 'one page fills the disk');
+});
+
+test('overlay: the file of the counts and the report', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ov-stats-')); let t = Date.parse('2026-01-31T23:59:00Z');
+  try {
+    fs.writeFileSync(path.join(dir, 'overlay-2024-12.jsonl'), '{}\n'); fs.writeFileSync(path.join(dir, 'overlay-2025-02.jsonl'), '{}\n'); fs.writeFileSync(path.join(dir, 'online-x.log'), 'x');
+    const s = createStats({ dir, now: () => t }), A = 'a'.repeat(16), B = 'b'.repeat(16), C = 'c'.repeat(16), D = 'd'.repeat(16), put = (d, e, more = {}) => { t += 1000; s.write({ d, e, ...more }); };
+    for (const [d, touch] of [[A, false], [B, true], [C, false], [D, false]]) { put(d, 'start', { yes: d === D ? 0 : -1, join: false, races: true, touch }); if (d !== D) put(d, 'asked'); }
+    put(A, 'yes'); put(B, 'no'); put(A, 'join', { on: true, by: 'mouse' }); t = Date.parse('2026-02-01T10:00:00Z');
+    put(A, 'offer', { k: 'found', o: 1 }); put(A, 'ans', { k: 'found', a: 'yes', auto: true, ms: 15000 }); put(A, 'made', { g: 1, auto: true }); s.write({ e: 'race', g: 1, n: 2, auto: true, priv: false, ds: [A] }); put(A, 'left', { from: 'panel' }); put(A, 'start', { yes: 0, join: false, races: true, touch: false });
+    same(fs.readdirSync(dir).sort().join(' '), 'online-x.log overlay-2025-02.jsonl overlay-2026-01.jsonl overlay-2026-02.jsonl', 'the files');
+    fs.appendFileSync(path.join(dir, 'overlay-2026-02.jsonl'), '{"t":17');       // the machine went down in the middle of a line
+    const r = report(readEvents(dir, Date.parse('2026-01-15')), { days: 30 }), row = (name, v) => { const l = r.split('\n').find(x => x.trim().startsWith(name)); check(l && l.trim().slice(name.length).trim().startsWith(v), `"${name}" is not "${v}" but: ${l}`); };
+    row('asked', '3'); row('Yes', '1 (33 %)'); row('No', '1 (33 %)'); row('left without an answer', '1 (33 %)'); row('overlay on', '0'); row('refused at the first question', '1'); row('taken off: "Not interested"', '1');
+    row('off since before these days', '1'); row('asked, no answer yet', '1'); row('took it off', '1   after 1 questions'); row('Race found (he asked)', '1          0          1'); row('online races', '1, with two or more players 1, started by itself 1'); row('browsers that raced online', '1');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('overlay: names', () => {
+  for (const [n, e] of [['Max', 'Max'], ['F.u.c.k', 'A player'], ['sh1thead', 'A player'], ['Player', 'A player'], ['', 'A player'], ['Jeb', 'Jeb'], ['Хуйло', 'A player'], ['911fan', '911fan']]) same(cleanWho(n), e, n);
+});
+
+test('overlay: a restart keeps what a room is', w => {
+  const host = w.page('Host', { where: 'room' }), h = w.client('Host', host), g = h.create(PVE, RACER);
+  w.ng.control(h.obj(), 'private 1'); const v = structuredClone(g.m); same(v.priv, true, 'private'); same(v.code.length, 2, 'code');
 });
 
 let failed = 0;

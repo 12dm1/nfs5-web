@@ -12,6 +12,7 @@ enum {
     HOST_KIND_NET    = 4,   /* virtual LAN rings (net track) */
     HOST_KIND_STATUS = 5,   /* frame/fps/timing counters for the page overlay */
     HOST_KIND_VSYNC  = 6,   /* vsync clock the page fills from requestAnimationFrame */
+    HOST_KIND_ONLINE = 8,   /* ON3: the online overlay's lines (runtime/pu_online.c) */
     HOST_KIND_LAN    = 7,   /* LAN play's virtual-LAN rings (net_lan.c; layout net_proto.h) */
 };
 /* imported from the page (web/src/host/game-worker.ts, module "nfsu2") */

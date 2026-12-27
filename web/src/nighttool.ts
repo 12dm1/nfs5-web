@@ -1,6 +1,6 @@
 // TOD2 (user 2026-12-26), the night tool: a panel over the game that sets the look of the night live (the brightness of the track, the
 // surroundings and the cars, the sky, the clouds, the weather) and marks the places where the light is wrong. Only from a server
-// started with --tune <folder> (web/server.mjs /night-look, /night-mark); the public site has none of it.
+// started with --tune <folder> (web/server.mjs /night-look, /night-mark); the public site has none of it (a file of its own, dist/nighttool.js, that deploy/push-web.sh leaves out).
 //
 // The game's side is runtime/pu_nlook.c: one block in its memory with the values' table (JSON) and the values, read every frame; its
 // address is in the renderer's ring. A track's values are kept on the server as <folder>/<track>.nlk, the format the game reads from

@@ -16,7 +16,7 @@ trap 'rm -rf "$STAGE"' EXIT
 if [ "$WHAT" != --online-only ]; then
   mkdir -p "$STAGE/site/web"
   cp -r "$ROOT/web/server.mjs" "$ROOT/web/cloud" "$ROOT/web/online" "$ROOT/web/dist" "$STAGE/site/web/"
-  rm -f "$STAGE/site/web/dist/"*.map
+  rm -f "$STAGE/site/web/dist/"*.map "$STAGE/site/web/dist/nighttool.js"       # the night tool is for a server with --tune, not for the site
   cp "$ROOT/deploy/nfs5-web.service" "$ROOT/deploy/nginx-game.conf" "$ROOT/deploy/nginx_headers.py" "$ROOT/deploy/install-web.sh" "$STAGE/site/"
   tar -C "$STAGE/site" -czf - . | ssh "$HOST" 'rm -rf /tmp/nfs5-web-new && mkdir -p /tmp/nfs5-web-new && tar -C /tmp/nfs5-web-new -xzf -'
   ssh "$HOST" 'bash /tmp/nfs5-web-new/install-web.sh'

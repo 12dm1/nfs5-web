@@ -14,6 +14,7 @@
 uint32_t gheap_alloc(int heap, uint32_t n, int zero);
 
 uint32_t pu_guest_call(CPU *c, uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
+int pu_wing_part(void);
 int opp_similar_full_build(const uint8_t *part_table, int part_count, const char *sim_dir, const uint8_t *rec, int16_t *ids, int cap);
 
 #define SCREENS     0x0065B928u
@@ -92,6 +93,12 @@ static void career_done(void){
     fprintf(stderr, "[demo] %d trophies, %d missions done\n", won, missions);
 }
 
+/* are these cars (ids, by row) the demo mode's garage: most of it, some may have been sold (pu_lastcar.c) */
+int pu_demo_garage(const uint32_t *ids, int n){
+    int k = 0;
+    for (unsigned i = 0; i < sizeof CARS / sizeof *CARS; i++) for (int j = 0; j < n; j++) if (ids[j] == CARS[i]){ k++; break; }
+    return k >= 15;
+}
 static void garage(CPU *c){
     static uint32_t buf;
     if (!buf) buf = gheap_alloc(1, 128, 1);
@@ -106,7 +113,13 @@ static void garage(CPU *c){
         pu_guest_call(c, 0x00502270u, 0, add, 7);
         const uint32_t v = MR32(GARAGE), end = v ? MR32(v + 4) : 0, obj = end ? MR32(end - 4) : 0;
         int16_t ids[32];
-        const int n = opp_similar_full_build(g_mem + MR32(0x00628F84u), (int)MR32(0x00628F80u), (const char *)(g_mem + MR32(0x0065B2ACu)), g_mem + r, ids, 32);
+        int n = opp_similar_full_build(g_mem + MR32(0x00628F84u), (int)MR32(0x00628F80u), (const char *)(g_mem + MR32(0x0065B2ACu)), g_mem + r, ids, 31);
+        if (CARS[i] == 166 && n > 0 && pu_wing_part() && !getenv("DEMO_NO_LID")){                       /* the 996 Turbo is the first car of a demo profile: with the GT3 lid (user 2026-12-27) */
+            int lid = 0;
+            for (int k = 0; k < n; k++) lid |= ids[k] == pu_wing_part();
+            if (!lid) ids[n++] = (int16_t)pu_wing_part();
+            fprintf(stderr, "[demo] the GT3 lid %s\n", lid ? "is one of the parts" : "added");
+        }
         if (obj && n > 0){
             memcpy(g_mem + buf, ids, 2 * (size_t)n);
             const uint32_t put[3] = { obj, (uint32_t)n, buf };
@@ -146,7 +159,13 @@ void pu_demo_tick(CPU *c){
 
 void sub_005107a0_orig(CPU *);
 void sub_004d23f0_orig(CPU *);
-void sub_005107a0(CPU *restrict c){ g_creating = on() && !g_window; sub_005107a0_orig(c); g_creating = 0; }
+void pu_lastcar_forget(void);
+void sub_005107a0(CPU *restrict c){
+    char was[40];
+    snprintf(was, sizeof was, "%.39s", (const char *)g_mem + 0x00691DC8u);
+    g_creating = on() && !g_window; sub_005107a0_orig(c); g_creating = 0;
+    if (strncmp(was, (const char *)g_mem + 0x00691DC8u, sizeof was - 1)) pu_lastcar_forget();      /* a new profile under a name of before */
+}
 void sub_004d23f0(CPU *restrict c){      /* thiscall(screen) */
     if (!g_creating || MR32(c->esp + 4) != 0xFFFFFFFFu){ sub_004d23f0_orig(c); return; }
     g_creating = 0;

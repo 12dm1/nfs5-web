@@ -5,7 +5,7 @@ Reads the stock layouts from the game folder and writes the changed ones into th
     python tools/lobby_layouts.py --game M:/Games/nfs5_clean --out out/mod
 
 creategame.lay: a "damage" box on the right under MODE, where the left side has "eject player" (settingsMP.lay's own box).
-settingsMP.lay: its damage box is hidden, the setting is in one place.
+settingsMP.lay: its damage box is hidden, the setting is in one place; "private lobby" is where it was (ON3, runtime/pu_online.c).
 joingame.lay: a line "damage:" under "mode:" in the joiner's list of the race's settings (runtime/pu_lobby.c has the text)."""
 import argparse, os, sys
 
@@ -42,6 +42,9 @@ def build(game, out):
     add(create, box, mode)
     replace(os.path.join(dst, 'creategame.lay'), create)
 
+    private = list(damage)
+    for k, v in {'accessor': 'Comms.PrivateLobby', 'stringID': '30143', 'helptext': '30144'}.items(): put(private, k, v)
+    add(settings, private, damage)
     put(damage, 'state', 'hidden')
     replace(os.path.join(dst, 'settingsMP.lay'), settings)
 

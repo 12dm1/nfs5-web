@@ -10,6 +10,7 @@ const entries = {
   'host/ticker': 'src/host/ticker.ts',
   'host/clock': 'src/host/clock.ts',
   'audio/worklet': 'src/audio/worklet.ts',
+  'nighttool': 'src/nighttool.ts',             // only with --tune, never on the site
 };
 for (const [k, v] of Object.entries(entries)) if (!fs.existsSync(v)) delete entries[k];
 const BUILD = new Date().toISOString().slice(0, 16).replace(/[^0-9]/g, '');

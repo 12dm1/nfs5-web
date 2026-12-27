@@ -112,10 +112,12 @@ void sub_004e06d0(CPU *restrict c){
       uint32_t pu_wing_string(uint32_t id);            /* PARTS1: the GT3 engine lid (runtime/pu_wing.c) */
       uint32_t pu_lobby_string(uint32_t id);           /* HPNET1: the online lobby's list (runtime/pu_lobby.c) */
       uint32_t pu_daytime_string(uint32_t id);         /* TOD1: the time of day (runtime/pu_daytime.c) */
+      uint32_t pu_online_string(uint32_t id);          /* ON3: the online overlay's questions (runtime/pu_online.c) */
       uint32_t t = pur_string(c, id);
       if (!t) t = pu_demo_string(id);
       if (!t) t = pu_lobby_string(id);
       if (!t) t = pu_daytime_string(id);
+      if (!t) t = pu_online_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
@@ -432,6 +434,7 @@ static volatile int g_race_depth;
 static void pursuit_places(void);
 void sub_004152e0(CPU *restrict c){      /* the race loop: its screens are the race's, what runs outside it is the frontend */
     if (MR32(0x00657424u) == 2u) pursuit_places();                       /* the replay: 00426A80 opens the results at its start */
+    { void pu_lastcar_flush(void); pu_lastcar_flush(); }
     g_race_depth++;
     sub_004152e0_orig(c);
     g_race_depth--;

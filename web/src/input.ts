@@ -35,6 +35,8 @@ const BINDABLE = /^(Key[A-Z]|Space|Comma|Period|Slash|Semicolon|Equal|Bracket(Le
 export const touchPad = { active: false, buttons: 0, lx: 0, rt: 0, lt: 0 };
 /** What the page's other parts need to know: the game's screen (0 frontend, 1 race menu, 2 driving), when a real pad last moved. */
 export const padState = { mode: -1, padAt: -1e9, rumble: (_ms: number) => { } };
+/** ON3: what the online overlay takes for itself (online.ts): a key (true: the game does not get it), and the pad's buttons of the mask. */
+export const grab = { key: null as null | ((code: string, ch: string, down: boolean) => boolean), mask: 0, pad: (_button: number) => { } };
 /** The keys of the on-screen keyboard (softkb.ts), handled as a real keyboard's: a key by its code with the character it types
  * ('' = none), or a character without a key. focused: the focus layer's item. */
 export const screenKeys = {
@@ -495,6 +497,7 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     if (e.ctrlKey && (e.code === 'KeyR' || e.code === 'KeyW' || e.code === 'KeyT' || e.code === 'KeyN' || e.code === 'KeyL')) return;
     e.preventDefault();
     if (e.isTrusted) syncModifiers(e);
+    if (grab.key?.(e.code, e.key, down)) return;
     if (padkb?.key(e.code, down)) return;
     if (focusKey(e, down)) {
       // a key the game saw go down (it opened the page the focus layer now has) also goes up there, or its next press is no press
@@ -656,6 +659,7 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     st.down = down; st.next = now + REPEAT_DELAY;
   };
   const cursorParam = () => (Math.floor(cursorX * 65536) | Math.floor(cursorY * 65536) << 16) >>> 0;
+  let padRaw = 0, padMine = 0;
   let mode = -1, latched = 0, padMouse = false, padFocusA = false, wheelRest = 0, lastTime = 0, rumbleSeen = 0, wasOn = false;
   const setMouse = (down: boolean) => {
     if (down === padMouse) return;
@@ -701,6 +705,9 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
       if (bits || pad.axes.some(a => Math.abs(a) > 0.3)) padState.padAt = now;
     }
     if (touch) bits |= touchPad.buttons;
+    const mine = bits & ~padRaw & grab.mask;            // the overlay's buttons: not the game's until they are let go
+    padRaw = bits; padMine = (padMine | mine) & bits; bits &= ~(padMine | grab.mask);
+    for (let b = 0; mine >> b; b++) if (mine >> b & 1) grab.pad(b);
     if (gameMode !== mode) { latched = bits; releaseAll(now); mode = gameMode; }   // A that clicked Continue is not the hand brake
     latched &= bits;
     const held = bits & ~latched;

@@ -151,6 +151,13 @@ static int find_row(CPU *c, uint32_t acc, const char *want, const char *what){
 static void set_index(CPU *c, uint32_t acc, int i){ uint32_t a = (uint32_t)i; thiscall(c, acc, vfn(acc, 0x2C), 1, &a); }
 static void navigate(CPU *c, uint32_t fe, const char *name, int off){
     uint32_t a[3] = { gstr(name), (uint32_t)off, 1 }; LOG("navigate %s (%d)", name, off); thiscall(c, fe, NAVIGATE, 3, a); }
+/* the menus by code, for ON3 (runtime/pu_online.c) */
+uint32_t pu_fe_accessor(CPU *c, const char *name, uint32_t rtti){ return accessor(c, name, rtti); }
+void pu_fe_command(CPU *c, uint32_t fe, const char *cmd){ command(c, fe, cmd); }
+void pu_fe_navigate(CPU *c, uint32_t fe, const char *screen, int layer){ navigate(c, fe, screen, layer); }
+void pu_fe_string(CPU *c, const char *acc, const char *text){ set_string(c, acc, text); }
+void pu_online_tick(CPU *c, uint32_t fe, uint32_t vt);
+int pu_online_control(const char *line);
 /* 0 not started, 1 profile, 2 multiplayer, 3 login, 4 servers, 5 lobby, 6 done */
 static int g_on, g_on_step; static double g_on_t;
 static void on_go(int s, const char *why){ g_on = s; g_on_step = 0; g_on_t = now_s(); LOG("online step %d (%s), status %d", s, why, cint(0x24)); }
@@ -321,7 +328,7 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
         else if (!strcmp(m, "over")) g_dir[0] = 0;
         else if (!strncmp(m, "humans ", 7)) g_humans = atoi(m + 7);
         else if (!strncmp(m, "career ", 7)) career_apply(c, m);
-        else pu_lobby_control(m);
+        else if (!pu_online_control(m)) pu_lobby_control(m);
     }
     if (vt != VT_CREATE || cint(0xDC) != 0 || !g_dir[0]) return;          /* the creator, on its create screen */
     const uint32_t tick = MR32(SIMTICK);
@@ -445,6 +452,7 @@ static void endurance_tick(CPU *c, uint32_t vt){
             uint32_t ia = (uint32_t)i, sp = thiscall(c, t, vfn(t, 0x30), 1, &ia);
             fprintf(stderr, "[online] LM2:   row %d '%s'\n", i, sp ? (const char *)g_mem + sp : "?"); }
 }
+int pu_online_home(uint32_t fe);        /* pu_online.c */
 static void online_auto(CPU *c){
     uint32_t fe = c->ecx, obj = fe ? MR32(fe + 0xE0) : 0, vt = obj ? MR32(obj) : 0;
     const double in = now_s() - g_auto_t;
@@ -476,7 +484,7 @@ static void online_auto(CPU *c){
         break;
     case 6:   /* accountlogin -> protocol -> main menu */
         if (in < 0.4) break;
-        if (vt == VT_MAIN && g_auto_n >= 2){ auto_go(0); break; }
+        { const int home = pu_online_home(fe); if (home > 0){ auto_go(0); break; } if (home < 0 && in < 3.0) break; }
         if (g_auto_n < 4){ command(c, fe, "GOBACK"); g_auto_n++; g_auto_t = now_s(); }
         else auto_go(0);
         break;
@@ -744,6 +752,8 @@ static void menu_quit(CPU *c){
     if ((int)MR32(0x005E99F4u) < 2){ uint32_t one = 1; MR32(0x00657424u) = 3; call_guest(c, 0x00416AC0u, 1, &one); }
 }
 
+void pu_race_quit(CPU *c){ menu_quit(c); }
+
 /* A network race never ends by itself (00417010 skips the "everyone finished" end for game type 3): every player leaves
  * through the race menu, and the creator's results (tournaments) hold only the cars that finished before it left.  So in a
  * network race (006573E8 == 3) the runtime leaves for the player as the menu's "quit" entry does (004152E0 case 5; PC mod
@@ -819,7 +829,14 @@ void nettest_hook(CPU *c, uint32_t ip){
       static uint32_t n; if (done && ip == 0x4D2B80u && ++n % 120 == 0)
         LOG("mouse mode %u cursor %d,%d window %d,%d", MR32(0x005DE758u), (int)MR32(0x0069E07Cu), (int)MR32(0x0069E080u),
             (int)MR32(0x006A6448u), (int)MR32(0x006A6444u)); }
-    if (!g_role || (g_online && getenv("NETTEST_UI"))){ if (ip == 0x4D2B80u && !g_busy){ g_busy = 1; online_auto(c); g_busy = 0; } if (!g_role) return; }
+    if (!g_role || (g_online && getenv("NETTEST_UI"))){
+        if (ip == 0x4D2B80u && !g_busy){
+            g_busy = 1; online_auto(c);
+            const uint32_t fe = c->ecx, obj = fe ? MR32(fe + 0xE0u) : 0;
+            pu_online_tick(c, fe, obj ? MR32(obj) : 0);        /* ON3 */
+            g_busy = 0;
+        }
+        if (!g_role) return; }
     if (ip == 0x4D2B80u){                                /* tests: LM2's race time row and TOD1's too */
         if (!g_busy){ const uint32_t obj = c->ecx ? MR32(c->ecx + 0xE0u) : 0;
                       g_busy = 1; duration_tick(c); if (!(g_online && getenv("NETTEST_UI"))) pu_daytime_tick(c, room_page(obj ? MR32(obj) : 0)); g_busy = 0; }

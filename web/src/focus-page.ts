@@ -120,7 +120,7 @@ function readDialog(m: DataView): FocusPage | null {
       const item: FocusItem = { id: b, kind: 'button', x, y, width, height };
       // the caption's string: 0x2BF "no" / "cancel" (and 0x2BD of 00505B50's pair) is the way out
       const text = i(b + 0xf0);
-      if (text === 0x2bf || text === 0x2bd) negative = item;
+      if (text === 0x2bf || text === 0x2bd || text === 30142) negative = item;            // 30142: runtime/pu_online.c
       items.push(item);
     }
     const buttons = items.filter(x => x.kind === 'button');

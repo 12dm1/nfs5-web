@@ -105,7 +105,7 @@ Logs: `[tod] race setup of type 0, race 1: night`, `[tod] online: row 1`, `[lm] 
 
 The names with (day) / (night), the small box, the choice of each track and the knockout's lines: `docs/research/TOD3-track-name-screens.md`.
 
-## Release (not deployed yet)
+## Release (2026-12-27)
 
 Everything has to change in one switch: the new layouts name rows (`Track1.TimeOfDay`) that the old module does not have.
 

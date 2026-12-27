@@ -11,7 +11,9 @@ import fs from 'node:fs';
 import { loadTournaments, onlineEvents, createTournament } from './tournament.mjs';
 
 export function createNetGather({ transmit, ctlSend = () => {}, log = console.log, carFile = '', carsJson = '', trnFile = '', verbose = false,
-                                  personaFor = (key, typed) => typed, closeTab = () => {} } = {}) {
+                                  personaFor = (key, typed) => typed, closeTab = () => {},
+                                  haveCar = () => true,        // (model): the players' games have its files; a bot in another car keeps everybody from READY
+                                  match = null } = {}) {       // ON3 (match.mjs): told of rooms and who comes in, asked about private ones
 // ON2 career tournaments (tournament.mjs): the events that can run online
 const EVENTS = onlineEvents(loadTournaments(trnFile));
 if (EVENTS.length) log(`career tournaments: ${EVENTS.length} events for online (${trnFile})`);
@@ -409,7 +411,7 @@ function assignBotCars(g) {
   if (ref === null) return;
   const seen = new Set(), pool = [];
   for (const c of carLadder) {
-    if (mine.includes(c.id) || seen.has(c.name)) continue;
+    if (mine.includes(c.id) || seen.has(c.name) || !haveCar(carNames.get(c.id)?.model || '')) continue;
     seen.add(c.name); pool.push(c);
   }
   pool.sort((a, b) => Math.abs(a.stock - ref) - Math.abs(b.stock - ref));
@@ -589,6 +591,7 @@ function onAppMessage(c, data) {
       games.set(game.id, game);
       log(`  game created by ${c.account}: #${game.id} "${game.name}"`);
       sendReliable(c, Buffer.concat([Buffer.from([0xb4]), u24(game.id), rec]));   // creator hosts it (0048B9B0)
+      if (match) match.created(c, game);
       joinGame(c, game);
       broadcastServerInfo();
       return;
@@ -600,6 +603,8 @@ function onAppMessage(c, data) {
       if (g.racing) { refuseJoin(c, g, RACING_TEXT); return; }
       if (g.host && formatOf(c) !== formatOf(g.host)) { refuseJoin(c, g, formatOf(c) < formatOf(g.host) ? OLD_PAGE : OLD_CREATOR); return; }
       if (humans(g).length >= MAX_SLOTS) { refuseJoin(c, g, 'This game is full.'); return; }
+      const no = match && match.refusal(c, g);
+      if (no) { refuseJoin(c, g, no); return; }
       joinGame(c, g);
       return;
     }
@@ -626,6 +631,9 @@ function onAppMessage(c, data) {
         if (records.some(r => r.slot === c.gameSlot && r.bytes.readUInt32LE(0) === SETUP_READY)) {
           if (c.heldMode) { records.push(c.heldMode); c.heldMode = null; }
           welcomeBack(c, g);
+          // the creator's page empties its own car's name when it opens (00509024) and, the car being the same, does not write it again
+          const name = c === g.host && (records.find(r => r.key === `${SETUP_CARNAME}:${c.gameSlot}`) || g.setup.get(`${SETUP_CARNAME}:${c.gameSlot}`));
+          if (name) sendReliable(c, Buffer.concat([Buffer.from([0xbc, 0, 0, 0]), name.bytes]));
           if (c.game !== g) return;   // its creator is gone: it went to the lobby
         }
       }
@@ -830,6 +838,7 @@ function startRace(g) {
   for (const m of g.members) m.finishTime = undefined;
   lastRaceAt = Date.now();
   log(`  game #${g.id}: race start`);
+  if (match) match.raced(g);
   broadcastGame(g);                    // the lobby's list: "racing"
 }
 // The game writes a setup record straight into its tables (004B4B80: address = table + index * 580h, no check): a record with
@@ -995,7 +1004,8 @@ function gameEntry(g) {             // 0048BAA0: [B4][u24 id][0x4C record], play
   // (a stored old "positional" value was out of the 3-row table: "THIS IS A BUG")
   rec[0x35] = g.raceMode >= 0 && g.raceMode < RACE_MODES.length ? g.raceMode : 0;
   // +0x37 (unused by the game): 1 = a race runs; the browser's list says so and JOIN tells to wait (runtime/pu_lobby.c)
-  rec[0x37] = g.racing ? 1 : 0;
+  // ON3: 2 = a private lobby, its code is asked for (runtime/pu_online.c)
+  rec[0x37] = (g.racing ? 1 : 0) | (g.m && g.m.priv ? 2 : 0);
   // +0x36 (unused by the game, too): the time of day behind the track's name, 1 day, 2 night, 0 unknown (runtime/pu_daytime.c)
   const time = g.setup.get(String(SETUP_TIME_OF_DAY));
   rec[0x36] = time && time.bytes.length >= 8 && time.bytes.readUInt32LE(4) < 2 ? 1 + time.bytes.readUInt32LE(4) : 0;
@@ -1005,11 +1015,11 @@ function gameEntry(g) {             // 0048BAA0: [B4][u24 id][0x4C record], play
 // ---- ON2: career tournaments. MODE "career" picks the event (the game's name may carry "#<id>", else the first
 // online event), its opponents drive the bots, the creator's runtime gets each race's track and laps over the control
 // line and reports the finishing order; points, money and the table come from tournament.mjs, the table goes to chat.
-// The client names a line by the member it is from, an unknown one gets the first name of its list (004BBB60): a bot says
-// it, else a player with "[server]" in front.
+// The client names a line by the member it is from, an unknown one gets the first name of its list (004BBB60): a bot is
+// given, else a player, with "[server]" in front of the text; the browser game shows that in place of the name.
 function serverLine(g, m, text) {
   const from = g.members.find(isBot) || g.host || m;
-  return lobbyMsg(0xbb, from.gameSlot, -1, from.bot ? text : `[server] ${text}`);
+  return lobbyMsg(0xbb, from.gameSlot, -1, `[server] ${text}`);           // the browser game shows no other name (pu_online_chat)
 }
 function gameChat(g, text) {
   for (const m of g.members) sendReliable(m, serverLine(g, m, text));
@@ -1099,6 +1109,7 @@ function control(c, text) {
   log(`  control <- ${c.account}: ${text}`);
   const g = c.game;
   if (g && text.startsWith('chat ')) { chatCommand(c, text.slice(5).trim()); return; }   // tests: a chat command
+  if (match && match.control(c, g, text)) return;
   if (!g || g.host !== c) return;
   if (text === 'hello' && g.tournament) { careerNext(g); return; }
   if (!text.startsWith('result ')) return;
@@ -1200,6 +1211,7 @@ function joinGame(c, g) {
   if (g.host) ctlSend(g.host.rinfo, `humans ${humans(g).length}`);
   broadcastGame(g);
   rebuildBots(g);
+  if (match && g.host !== c) match.joined(c, g);
 }
 // Host side of leaving (0048BDA0): B1 slot to everyone else, B2 0xFFFFFE "" to the leaver.
 function leaveGame(c, toLobby = true) {
@@ -1440,6 +1452,8 @@ function load(d, tabOf) {
 let lastRaceAt = 0;
 function setLastRace(t) { if (t > lastRaceAt) lastRaceAt = t; }
 // what a status page shows: who is online, the games and their tournaments
+/** for match.mjs */
+const readyOf = (g, c) => { const r = g.setup.get(`${SETUP_READY}:${c.gameSlot}`); return !!r && r.bytes.length >= 12 && r.bytes.readInt32LE(8) !== 0; };
 function status() {
   const players = [...clients.values()].filter(c => c.account).map(c => ({ name: c.persona || c.account, game: c.game ? c.game.id : null }));
   const list = [...games.values()].map(g => ({
@@ -1453,5 +1467,6 @@ function status() {
 return { datagram: (key, rinfo, msg) => whole(() => guarded(`a datagram of ${key}`, () => datagram(key, rinfo, msg))), tick: () => whole(tick),
          drop: key => whole(() => guarded(`the end of ${key}`, () => drop(key))), clients, games, dump: () => { flushAll(); return dump(); }, load, resumed: c => whole(() => guarded('a player who is back', () => resumed(c))),
          control: (c, text) => whole(() => guarded(`a control line of ${c.account}`, () => control(c, text))), events: EVENTS, status, setLastRace,
+         whole, humans, readyOf, gameChat, chatTo, broadcastGame, ctl: (c, text) => ctlSend(c.rinfo, text),
          faults: () => faults };
 }

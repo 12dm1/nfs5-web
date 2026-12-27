@@ -1,7 +1,7 @@
 // nfs5-web WEB3: the page. Starts the game process (host/process.ts) and attaches WebGPU, input and sound to it.
 // URL parameters for the tests: log=1 (the game's log to the server's stdout, POST /test-log), env=K=V,K=V, save=<OPFS
 // folder>, seed=<file>,<file>, shots=<frame>,<frame> (POST /test-shot/<frame>: raw RGBA of the frame), tag=<name>,
-// lan=<wss://...>, nocloud=1. They are taken only from a development server (it answers /test-dev.json): on the public
+// lan=<wss://...>, nocloud=1, online=1|0 (the online overlay, online.ts). They are taken only from a development server (it answers /test-dev.json): on the public
 // site a link must not change a player's game or saves (CLOUD1 review, after nfsu2-web's audit PAGE-1).
 // CLOUD1: a signed-in player's saves are brought from the cloud before the game starts and sent after every save
 // (cloud/sync.ts).
@@ -19,7 +19,7 @@ import { gfx, gfxChosen, gfxEnv, isMobile, setGfxForTest } from './quality';
 import { modsEnv } from './mods';
 import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
-import { startNightTool } from './nighttool';
+import { startOverlay } from './online';
 declare const __BUILD__: string;
 
 const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean; errors?: boolean; tune?: boolean } | null;
@@ -157,7 +157,10 @@ async function main() {
   void p.registered(HostKind.Input).then(r => { attachInput(p.memory, r.ptr, canvas); attachTouch(); touchBar.give(attachSoftKeyboard(p.memory, canvas, touchBar.changed)); });
   void p.registered(HostKind.Audio).then(r => attachAudio(p.memory, r.ptr, !!env.AUDIOSTAT && env.AUDIOSTAT !== '0'));
   // the game's Winsock (runtime/web/winsock_web.c) registers its mailbox at WSAStartup
-  void p.registered(HostKind.Lan).then(r => { g.lan = attachLan(p.memory, r.ptr, log, q.get('lan'), s => { log('[lan] ' + s); toast(s); }); });
+  const lan = p.registered(HostKind.Lan).then(r => { const l = attachLan(p.memory, r.ptr, log, q.get('lan'), s => { log('[lan] ' + s); toast(s); }); g.lan = l; return l; });
+  // ON3: the online overlay. Not in the tests that walk through the menus by themselves (its first question would stop them): online=1 there
+  if (q.has('online') ? q.get('online') === '1' : !q.has('env') && !q.has('seed'))
+    void Promise.all([p.registered(HostKind.Online), lan]).then(([r, l]) => { g.overlay = startOverlay({ memory: p.memory, ptr: r.ptr, lan: l, canvas, toast, log, bar: touchBar.online }); });
   const shots = (q.get('shots') ?? '').split(',').filter(Boolean).map(Number);
   const r = await p.registered(HostKind.Gpu);
   const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots, Number(q.get('gpuload')) || 0, env.HEADLIGHTS !== '0');   // the lamps' glare goes with the new headlights (mods.ts)
@@ -166,9 +169,9 @@ async function main() {
   stats.onDeviceLost = msg => reportError('gpu-lost', msg);
   raceState(() => { const r = !!(stats.game.flags() & RACE); _err.stage = r ? 'race' : 'menu'; return r; });
   setStatus('');
-  // TOD2: the night tool, only from a server started with --tune
-  if (devInfo?.tune) void startNightTool({ canvas, memory: p.memory, ring: r.ptr, toast,
-    shot: () => new Promise((res, rej) => { const t = setTimeout(() => { stats.grab = null; rej(new Error('no frame')); }, 3000); stats.grab = (px, w, h) => { clearTimeout(t); res({ px, w, h }); }; }) })
+  // TOD2: the night tool, only from a server started with --tune; a file of its own that the site does not get (deploy/push-web.sh)
+  if (devInfo?.tune) void (import(new URL('./nighttool.js', import.meta.url).href) as Promise<typeof import('./nighttool')>).then(m => m.startNightTool({ canvas, memory: p.memory, ring: r.ptr, toast,
+    shot: () => new Promise((res, rej) => { const t = setTimeout(() => { stats.grab = null; rej(new Error('no frame')); }, 3000); stats.grab = (px, w, h) => { clearTimeout(t); res({ px, w, h }); }; }) }))
     .catch(e => log('[night tool] ' + (e instanceof Error ? e.message : String(e))));
   setInterval(() => {
     for (const [frame, px] of stats.shots) { stats.shots.delete(frame); void fetch('/test-shot/' + frame, { method: 'POST', body: px }); log(`[shot] frame ${frame}`); }

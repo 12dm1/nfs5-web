@@ -247,6 +247,7 @@ void sub_0059f8f0(CPU *restrict c){
 #define PRT_P      0x00628F84u
 #define PRT_ALLOC  0x00628F88u
 static int g_wing_part;      /* the record is in the table */
+int pu_wing_part(void){ return g_wing_part ? (int)WING_ID : 0; }      /* the lid's part id, 0: not in this version (pu_demo.c, pu_lastcar.c) */
 uint32_t pu_rims_string(uint32_t id); int pu_rims_count(void); void pu_rims_names(uint32_t base, uint32_t count); void pu_rims_write(uint32_t rec, uint32_t tmpl);      /* pu_rims.c */
 
 uint32_t pu_wing_string(uint32_t id){

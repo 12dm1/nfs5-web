@@ -43,6 +43,8 @@ const reports = createReports({ dir: arg('reports', path.join(CLOUD_DIR === 'off
 const netSim = arg('net-sim', '') && arg('net-sim', '').split(',');   // tests: a real network's delay (vnet.mjs netSim)
 const online = createOnline({ dataDir: DATA, carsJson: arg('cars', 'M:/Games/nfspu_nglide/_mod/netserver/cars.json'),
   stateFile: arg('state', ''),
+  // the 959, 928, GT2 and GT3 are EA's add-on cars: their models are in a layer that may not be here (ADDONS below)
+  haveCar: model => !model || !files.size || files.has(`gamedata/carmodel/${model.toLowerCase()}.crp`),
   udpPort: +arg('udp', 0), logDir: arg('logs', path.join(ROOT, 'out/online')), verbose: process.argv.includes('--net-verbose'),
   identify: cloud ? req => cloud.identify(req) : null, taken: cloud ? name => cloud.taken(name) : null,
   netSim: netSim ? { ms: +netSim[0] || 0, jitter: +netSim[1] || 0, stall: +netSim[2] || 0 } : null });
@@ -104,7 +106,8 @@ async function nowInfo() {
   for (const [k, t] of here) if (now - t > 150e3) here.delete(k);
   const o = await onlineStatus();
   // online = signed in to the online lobby (every game page opens the /lan socket at its start, so tabs != online players)
-  return { playing: here.size, online: o ? (o.players?.length ?? 0) : null,
+  // ready, open: ON3, who has "Join when possible" on and the rooms one can get into (web/online/match.mjs numbers)
+  return { playing: here.size, online: o ? (o.players?.length ?? 0) : null, ready: o?.now?.ready ?? null, open: o?.now?.open ?? null,
            lastRace: o && o.lastRace ? Math.max(0, Math.round((now - o.lastRace) / 1000)) : null };
 }
 // EA's official add-on cars (928 GTS, 959, 911 GT2, 911 GT3: their files as the packages install them, with the 928

@@ -8,6 +8,7 @@
 //          server (netgather.mjs, the Internet mode's lobby and races), else to the tab with that address.
 //   kind 5 (NET_KIND_LAN_ICMP): an ICMP message; an echo request is answered here, from the address it was sent to.
 //   kind 0x40 (to the page only): hello, [4..7] the tab's address, [8..11] the netmask.
+//   kind 0x50: the page and match.mjs (ON3, the online overlay), JSON text both ways; no address in it.
 // PC players (the PC mod's dx11z with net_entry_host pointing here) reach the same NetGather server over real UDP
 // (udpPort), so browsers and PCs share one lobby.
 //
@@ -22,12 +23,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import v8 from 'node:v8';
 import { createNetGather } from './netgather.mjs';
+import { createMatch } from './match.mjs';
+import { createStats } from './stats.mjs';
 
 export const SERVER_VIP = 0x0A4D0001;          // 10.77.0.1 (winsock_web.c NET_SERVER_VIP)
 const NETMASK = 0xFFFF0000;
 const ENTRY_PORT = 9442;
 const CTL_PORT = 9443;              // ON2: text lines between the server and the game's runtime (winsock_web.c online_ctl_*)
-const K_UDP = 1, K_ICMP = 5, K_HELLO = 0x40;
+const K_UDP = 1, K_ICMP = 5, K_HELLO = 0x40, K_MATCH = 0x50;
 const MAX_FRAME = 8192;                // the game's datagrams are at most 1472 bytes + the 16-byte header
 // Every open game page holds one connection, single player too; a school, a family or a mobile carrier is one address.
 const MAX_TABS = 2000, MAX_TABS_PER_IP = 64;
@@ -64,7 +67,7 @@ function peerAddress(req) {
   return a || null;
 }
 
-export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose = false, identify = null, taken = null, origins = [], netSim = null, stateFile = '' } = {}) {
+export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose = false, identify = null, taken = null, origins = [], netSim = null, stateFile = '', haveCar = () => true } = {}) {
   fs.mkdirSync(logDir, { recursive: true });
   const logFile = path.join(logDir, `online-${new Date().toISOString().replace(/[:.]/g, '-')}.log`);
   // a full disk costs the log, not the server; after LOG_MAX bytes a new file, the oldest go
@@ -137,8 +140,25 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     ng.datagram(key, rinfo, msg);
   }
 
+  // ON3: who would like to race. A name that is an account's stays its owner's here, too (decide)
+  const stats = createStats({ dir: logDir, log });
+  const match = createMatch({
+    stat: ev => stats.write(ev),
+    tabs: () => tabs.values(), games: { get: id => ng.games.get(id), values: () => ng.games.values() }, humans: g => ng.humans(g), log,
+    say: (g, text) => ng.gameChat(g, text), sayTo: (g, c, text) => ng.chatTo(g, c, text), ctl: (c, text) => ng.ctl(c, text), ready: (g, c) => ng.readyOf(g, c), changed: g => ng.broadcastGame(g),
+    send: (t, v) => { if (t.socket) t.send(frame(K_MATCH, SERVER_VIP, t.vip, 0, 0, Buffer.from(JSON.stringify(v), 'utf8'))); },
+  });
+  function onMatch(tab, payload) {
+    let v; try { v = JSON.parse(payload.toString('utf8')); } catch { return; }
+    if (v && v.t === 'me' && !tab.account) {
+      const typed = cleanName(v.name || '');
+      if (tab.typed !== typed) { tab.typed = typed; tab.nameNow = typed; void decide({ tab }, typed).then(n => { if (tab.typed === typed) { tab.nameNow = n; if (tab.m) tab.m.name = n; } }, () => {}); }
+      v.name = tab.nameNow;
+    }
+    ng.whole(() => match.message(tab, v));
+  }
   const ng = createNetGather({
-    log, verbose,
+    log, verbose, match, haveCar,
     personaFor(key, typed) { const d = decided.get(key); return d && d.typed === typed ? d.name : cleanName(typed); },
     carFile: dataDir ? path.join(dataDir, 'FEData', 'Data', 'nfs5.car') : '',
     carsJson: carsJson || '',
@@ -159,8 +179,10 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
   });
   const timer = setInterval(() => {
     ng.tick();
+    try { ng.whole(() => match.tick()); } catch (e) { if (!matchFault) log(`error in the matching: ${e && e.stack || e}`); matchFault = true; }
     for (const tab of [...tabs.values()]) if (!tab.socket && !clientsOf(tab).length) tab.close('did not come back');
   }, 1000);
+  let matchFault = false;
   const clientsOf = tab => [...ng.clients.values()].filter(c => c.rinfo && c.rinfo.tab === tab);
   const sweep = setInterval(() => {
     const now = Date.now();
@@ -191,6 +213,7 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
       // nothing goes from tab to tab: the races run through the server, LAN and IP play are not in the browser's menus
       return;
     }
+    if (kind === K_MATCH) { if (payload.length <= 600) onMatch(tab, payload); return; }
     if (kind === K_ICMP && payload.length <= 1100 && payload.length >= 8 && payload[0] === 8) {     // echo request -> echo reply
       const r = Buffer.from(payload);
       r[0] = 0; r[2] = 0; r[3] = 0;
@@ -368,6 +391,6 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     }
   } catch (e) { log(`the state of the server before is not usable: ${e.message}`); }
   log(`online service up, log ${logFile}`);
-  return { upgrade, save, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
+  return { upgrade, save, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status(), now: match.numbers() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
 }
 export { ipText, ipNum };

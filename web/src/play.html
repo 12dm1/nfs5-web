@@ -77,9 +77,10 @@
   #about p { margin: 0; color: var(--dim); }
   #about p b { color: var(--fg); font-weight: 600; }
   /* NOW1: playing now (play.ts, /now.json) */
-  #now { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; color: var(--dim); font-size: 14px; }
-  #now[hidden] { display: none; }
-  #now b { color: var(--yellow); font-weight: 800; }
+  #now { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; align-items: baseline; color: var(--dim); font-size: 16px; }
+  #now[hidden], #now [hidden] { display: none; }
+  #now b { color: var(--yellow); font-weight: 800; font-size: 24px; }
+  #now #now-last { font-size: inherit; }
   #now span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
   #now span.live::before { background: #4cd964; }
   /* CLOUD1: the account line and the dialogs (play.ts) */
@@ -160,7 +161,7 @@
     </div>
   </div>
   <div id="acct" aria-live="polite"></div>
-  <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
+  <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span hidden><b id="now-ready">0</b> ready to race</span><span hidden><b id="now-open">0</b> open rooms</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
   <section id="video" aria-label="Video">
     <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>
@@ -177,6 +178,8 @@
     <h2 id="new-h">What's new</h2>
     <ul>
       <li class="new"><b>Day or night</b><span>Pick the time of day on the track screen, alone and online: street lamps, lit tunnels and stars at night; each track remembers your choice</span></li>
+      <li class="new"><b>Find a race</b><span>The online overlay in the menus shows who is ready to race and which rooms are open. Tick "Join when possible" and it takes you there</span></li>
+      <li class="new"><b>Your last car</b><span>Quick race and online open with the car you had last, in its colour</span></li>
       <li class="new"><b>Le Mans, Nürburgring</b><span>Two new tracks, with sand traps, their own AI lines and record times</span></li>
       <li class="new"><b>24 hours mode</b><span>A whole day in 3, 10 or 24 minutes or 1 hour: sunset, night, dawn mist; the leader when time runs out wins. Alone or online</span></li>
       <li class="new"><b>Night tracks</b><span>High Stakes tracks at night with lit windows, street lamps and fireworks over France; a rainy day in Monaco</span></li>
