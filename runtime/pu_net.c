@@ -202,6 +202,11 @@ void sub_004a0df0(CPU *restrict c){
  * race setup of a single player opponent is (004EEDA0), the same on every PC: pur_net_bot_block. */
 static int g_slot_car[8], g_slot_colour[8];
 static uint32_t g_built;                  /* the car indices a player sent a block for at the race build (its .sim name) */
+/* The "Gulliver" cheat (car info +518h .TINYCAR, setup record 24Fh): sent only by the player who typed it, never as 0.  This PC's own
+ * list is applied by slot first (004B4DFE), and where the own slot is not the own car index (a player left the room) the small car
+ * of the cheat stayed on the block of whoever has that index: another player's car was small on this PC only (2026-12-27). */
+#define CI_TINY 0x518u
+static uint32_t g_tiny;                   /* the car indices whose player sent .TINYCAR at the race build */
 
 /* 004B4B80(record): apply a received setup record [id][slot][value], cdecl */
 void sub_004b4b80(CPU *restrict c){
@@ -214,8 +219,11 @@ void sub_004b4b80(CPU *restrict c){
     if (slot >= 8) return;
     /* the race build: every player sends its car again with its dense race index in the slot field.  (The build itself applies this
      * PC's own list first, 004B4DFE, with the opponents of the last single player race in it: those are nobody's cars here.) */
-    if (comms && !MR8(comms + 0xBC)){ if (id == 0x13Eu && from == 0x0048F9BDu) g_built |= 1u << slot; return; }
-    g_built = 0;
+    if (comms && !MR8(comms + 0xBC)){
+        if (from == 0x0048F9BDu){ if (id == 0x13Eu) g_built |= 1u << slot; if (id == 0x24Fu && v) g_tiny |= 1u << slot; }
+        return;
+    }
+    g_built = g_tiny = 0;
     if (id == 0x225) g_slot_colour[slot] = (int)v;
     if (id == 0x226) g_slot_car[slot] = (int)v;
 }
@@ -227,11 +235,12 @@ void sub_0048d6a0(CPU *restrict c){
     if (ret != 0x004B5056u) return;
     pu_netrace_build();
     const uint32_t comms = MR32(COMMS), head = comms ? MR32(comms + 0x260) : 0;
-    int n = 0;
+    int n = 0, own = -1;
     for (uint32_t p = head ? MR32(head) : 0; p && p != head && n < 16; p = MR32(p), n++){
         const uint32_t pl = MR32(p + 8);
         const int slot = pl ? (int)MR32(pl + 0x40) : -1, d = pl ? (int)MR32(pl + 0x4C) : -1;
         if (slot < 0 || slot > 7 || d < 0 || d > 7) continue;
+        if (slot == (int)MR32(comms + 0xDC)) own = d;
         const uint32_t ci = CARINFO + (uint32_t)d * CI_STRIDE;
         /* nobody sent this one: a bot, the server's car (the block there is another car's: this PC's own one when the bot's
          * index is the slot of this player) */
@@ -243,6 +252,9 @@ void sub_0048d6a0(CPU *restrict c){
          * profile's, or a random opponent's) */
         snprintf((char *)g_mem + ci + 0x17C, 25, "%s", (const char *)g_mem + pl);
     }
-    g_built = 0;
+    /* a small car is only the one whose player typed the cheat */
+    for (int i = 0; own >= 0 && i < CARS_MAX; i++)
+        if (i != own) MR32(CARINFO + (uint32_t)i * CI_STRIDE + CI_TINY) = i < 8 ? g_tiny >> i & 1u : 0u;
+    g_built = g_tiny = 0;
     pur_net_build(c);                                            /* PUR-W: the cops of an online hot pursuit */
 }

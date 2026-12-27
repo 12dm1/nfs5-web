@@ -128,6 +128,10 @@ car, the prize-car race after an era, server-side checks.
 - The games list's MODE column read "THIS IS A BUG" (record +0x35 = the old positional value): now the race mode.
 - A network race never ends by itself (00417010): every player leaves through the race menu (the tests do it 5 s
   after the finish, `nettest_race`). A real player needs to know that: open point for the design.
+- **The "Gulliver" cheat online** (typed as a new player's name, case matters; bit 1 of `0065B940` -> setup record 24Fh `.TINYCAR`,
+  car info +518h), checked 2026-12-27: only the car of the player who typed it is small, on every PC; other players, bots and
+  police are not. Fixed (`pu_net.c`, 0048D6A0): after a player had left the room (slot != car index) another player's car was
+  small too, on the PC of the one with the cheat.
 - Old test hosts: `nettest.c` counted bots as players; it waits for the server's `humans N` line now.
 
 ## Deployment
