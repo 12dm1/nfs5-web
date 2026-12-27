@@ -29,11 +29,13 @@ const W10 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', KIT = 'AppleWebKit/537.
 const noWasm = () => { WebAssembly.validate = () => false; }, noGpu = () => { Object.defineProperty(Navigator.prototype, 'gpu', { get: () => undefined }); }, noCard = () => { GPU.prototype.requestAdapter = async () => null; };
 const FAKE = [
   ['old Chrome', 'old', /too old/, /Update the browser/, { ua: `${W10} ${KIT} Chrome/116.0.0.0 Safari/537.36`, init: noWasm }],
+  ['old Mac Chrome', 'old', /too old/, /Update the browser.*macOS 12/s, { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36', init: noWasm }],
   ['Windows 7 Firefox', 'old', /too old/, /Windows 10 or newer/, { ua: 'Mozilla/5.0 (Windows NT 6.1; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0', init: noWasm }],
   ['iPhone', 'old', /too old/, /iOS 26/, { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.5 Mobile/15E148 Safari/604.1', init: noWasm, size: PHONE }],
   ['Mac Safari', 'nogpu', /cannot draw/, /Safari 26/, { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15', init: noGpu }],
   ['in-app browser', 'window', /in this window/, /not inside another app/, { ua: `Mozilla/5.0 (Linux; Android 14; wv) ${KIT} Version/4.0 Chrome/159.0.0.0 Mobile Safari/537.36`, init: () => { Object.defineProperty(globalThis, 'crossOriginIsolated', { value: false }); }, size: PHONE }],
   ['Linux Firefox', 'nogpu', /cannot draw/, /Firefox on Linux/, { ua: 'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0', init: noGpu }],
+  ['Mac Firefox', 'nogpu', /cannot draw/, /Intel processor.*Chrome.*macOS 12/s, { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0', init: noGpu }],
   ['Windows no card', 'adapter', /no graphics card/, /chrome:\/\/settings\/system.*driver.*DirectX 12/, { ua: `${W10} ${KIT} Chrome/159.0.0.0 Safari/537.36`, init: noCard }],
   ['Opera no card', 'adapter', /no graphics card/, /opera:\/\/settings\/system/, { ua: `${W10} ${KIT} Chrome/158.0.0.0 Safari/537.36 OPR/142.0.0.0`, init: noCard }],
   ['Android no card', 'adapter', /no graphics card/, /Android 12/, { ua: `Mozilla/5.0 (Linux; Android 10; K) ${KIT} Chrome/159.0.0.0 Mobile Safari/537.36`, init: noCard, size: { width: 780, height: 360 } }],

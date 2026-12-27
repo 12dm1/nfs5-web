@@ -53,7 +53,8 @@ function words(id: HintId, adapter: string): [string, string[]] {
   const update = windows7 ? ['Browsers for Windows 7 and 8 no longer get updates and are too old for the game. It needs Windows 10 or newer.']
     : os === 'iOS' ? ['The game needs iOS 26 or iPadOS 26: Settings > General > Software Update. Every browser on an iPhone or iPad depends on it.']
     : os === 'macOS' && kind === 'Safari' ? ['Update macOS to get Safari 26 or newer, or open the page in Chrome.']
-    : [`Update the browser and open the page again. The game needs ${GOOD}.`];
+    : [`Update the browser and open the page again. The game needs ${GOOD}.`,
+      ...(os === 'macOS' ? ['If the browser finds no update, this macOS is too old for it: update to macOS 12 or newer.'] : [])];
   switch (id) {
     case 'old': return ['Your browser is too old for this game', update];
     case 'strict': return kind === 'Edg' ? ['Edge’s enhanced security stops this game', ['With enhanced security on, Edge runs the game in a slow mode that cannot play it.',
@@ -62,7 +63,8 @@ function words(id: HintId, adapter: string): [string, string[]] {
       : ['A security setting stops this game', ['The browser runs pages without its compiler (JIT, “V8 optimizer”), the game cannot run so.', 'Allow it for this site in the browser’s settings, or open the page in another browser.']];
     case 'window': return ['The game cannot run in this window', [`Open the page in a tab of its own in an up-to-date browser (${GOOD}), not inside another app, a messenger or another site.`]];
     case 'nogpu': return ['Your browser cannot draw this game', os === 'Linux' && kind === 'Firefox' ? ['Firefox on Linux has no WebGPU yet. Try the page in Chrome.']
-      : os === 'Android' && kind === 'Firefox' ? ['Firefox on Android has no WebGPU yet. Open the page in Chrome.'] : update];
+      : os === 'Android' && kind === 'Firefox' ? ['Firefox on Android has no WebGPU yet. Open the page in Chrome.']
+      : os === 'macOS' && kind === 'Firefox' ? ['Firefox has no WebGPU on a Mac with an Intel processor.', 'Open the page in an up-to-date Chrome (it needs macOS 12 or newer), or in Safari on macOS 26 or newer.'] : update];
     case 'adapter': return ['The browser gives the game no graphics card',
       os === 'Android' ? ['The game needs Android 12 or newer and a graphics chip that Chrome supports. On some phones it does not work yet.', 'Update Chrome and try again, or play on a computer.']
       : os === 'Linux' ? ['On Linux, browsers give WebGPU only to some graphics cards so far.', 'Update the browser and the graphics driver, or play on another system.']
