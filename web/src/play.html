@@ -40,8 +40,8 @@
   @media (max-width: 620px) { #start { grid-template-columns: 1fr; justify-items: center; } #play, #side { grid-column: 1; justify-self: center; } #side { flex-direction: row; flex-wrap: wrap; justify-content: center; } }
   #note { color: var(--dim); font-size: 13px; max-width: 34em; min-height: 1.4em; }
   #note.warn { color: var(--yellow); }
-  #src { color: var(--dim); font-size: 13px; text-decoration: none; border-bottom: 1px solid #3a3a3c; }
-  #src:hover, #src:focus-visible { color: var(--yellow); border-color: var(--yellow); outline: none; }
+  #src, #discord { color: var(--dim); font-size: 13px; text-decoration: none; border-bottom: 1px solid #3a3a3c; }
+  #src:hover, #src:focus-visible, #discord:hover, #discord:focus-visible { color: var(--yellow); border-color: var(--yellow); outline: none; }
   /* the trailer: its YouTube thumbnail (docs/screens/video.jpg) with a play button; the video opens on YouTube (the page's CSP and
      COEP keep other sites' frames out) */
   #video { width: 100%; max-width: 860px; }
@@ -164,6 +164,7 @@
   <div id="acct" aria-live="polite"></div>
   <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span hidden><b id="now-ready">0</b> ready to race</span><span hidden><b id="now-open">0</b> open room<i id="now-open-s">s</i></span><span hidden><b id="now-race">0</b> online race<i id="now-race-s">s</i> in progress</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
+  <a id="discord" href="https://discord.gg/A7T5gc22Vp" target="_blank" rel="noopener">Join us on Discord</a>
   <section id="video" aria-label="Video">
     <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>
   </section>
