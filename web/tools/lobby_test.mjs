@@ -677,6 +677,42 @@ test('overlay: the one who makes the room does not come: the next one does', w =
   w.pass(50000); same(b.last('off').why, 'failed', 'a room that never comes');
 });
 
+test('overlay: a yes goes to the room that is there, not to a second one', w => {
+  // 2026-12-27: Ace was asked for Harry, Porsche made a room, Ace said yes 5 s later and was sent to make another one
+  const harry = w.page('Harry', { join: true }), ace = w.page('Ace'), idle = w.page('Idle', { where: 'career' });
+  w.pass(1000); same(ace.last('offer').who, 'Harry', 'who wants to race');
+  const porsche = w.page('Porsche', { where: 'room' }), h = w.client('Porsche', porsche), g = h.create(PVP, RACER, 'Mine');
+  w.pass(5000); check(!ace.last('off'), 'the question went away'); check(!harry.last('offer'), 'Harry is told before the 10 seconds are over');
+  ace.answer('yes'); same(ace.last('go').game, g.id, 'where Ace goes'); ace.arrive(); same(w.ng.games.size, 1, 'rooms');
+  same(said(h, /Ace is coming/), 1, 'the line'); w.pass(9000); same(harry.last('offer').kind, 'found', 'Harry is told'); harry.answer('yes'); same(harry.last('go').game, g.id, 'Harry goes there, too');
+  check(!idle.last('offer'), 'somebody in his career was asked');
+});
+
+test('overlay: a yes while a room opens waits for it; not into one whose creator is in the settings, nor into a private one', w => {
+  const harry = w.page('Harry', { join: true }), ace = w.page('Ace'); w.pass(1000);
+  const own = w.page('Own', { where: 'room' }), h = w.client('Own', own), g = h.create(PVP, RACER, 'Mine');
+  ace.answer('yes'); check(ace.last('wait') && !ace.last('go'), 'Ace does not wait for the room that opens');
+  w.pass(1000); check(!ace.last('go'), 'sent before the room\'s page is up'); w.pass(2000); same(ace.last('go').game, g.id, 'where Ace goes');
+  const v = world(), harry2 = v.page('Harry', { join: true }), ace2 = v.page('Ace'); v.pass(1000);
+  const own2 = v.page('Own', { where: 'room' }), h2 = v.client('Own', own2), g2 = h2.create(PVP, RACER, 'Mine');
+  v.pass(1000); own2.is({ where: 'sub' }); v.pass(4000); ace2.answer('yes'); same(ace2.last('go').game, 0, 'the creator is in the settings');
+  const u = world(), harry3 = u.page('Harry', { join: true }), ace3 = u.page('Ace'); u.pass(1000);
+  const own3 = u.page('Own', { where: 'room' }), h3 = u.client('Own', own3), g3 = h3.create(PVP, RACER, 'Mine');
+  u.match.control(h3.obj(), g3, 'private 1'); u.pass(5000); ace3.answer('yes'); same(ace3.last('go').game, 0, 'a private lobby');
+  check(harry && harry2 && harry3 && g2, '');
+});
+
+test('overlay: a question that went away does not come back at once', w => {
+  const kopr = w.page('KOPr', { join: true }), carl = w.page('Carlton'), n = () => carl.inbox.filter(v => v.t === 'offer').length;
+  w.pass(1000); same(n(), 1, 'asked');
+  for (let i = 0; i < 4; i++) { kopr.is({ where: 'room' }); w.pass(1000); kopr.is({ where: 'menu' }); w.pass(2000); }       // 2026-12-27: three questions in 9 s
+  same(n(), 1, 'questions in 12 s'); same(carl.last('off').why, 'gone', 'why the first went away');
+  w.pass(16000); same(n(), 1, 'asked again within 30 s'); w.pass(5000); same(n(), 2, 'asked again after 30 s');
+  // "Join when possible" is no question: he is told at once
+  const v = world(), a = v.page('A', { join: true }), b = v.page('B', { join: true }), k = () => a.inbox.filter(x => x.t === 'offer').length;
+  v.pass(1000); same(k(), 1, 'found'); b.is({ where: 'room' }); v.pass(1000); same(a.last('off').why, 'gone', 'the other one is away'); b.is({ where: 'menu' }); v.pass(1000); same(k(), 2, 'found again at once');
+});
+
 test('overlay: what is counted, without names', w => {
   const max = w.page('Max', { join: true }), anna = w.page('Anna'), own = w.page('Own', { yes: false }), of = e => w.stats.filter(x => x.e === e);
   max.version = '202601011200'; const ev = (p, e, more) => w.match.message(p, { t: 'ev', e, ...more });

@@ -40,6 +40,7 @@ export const T = {
   make: 45000,           // a room that was not made in this time, a player who did not arrive
   offer: 120000, ask: 660000,   // an offer nobody answered is forgotten (the page answers earlier); a message in the menus stays long
   pause: 120000,         // "Not now" of somebody who has "Join when possible" on
+  quiet: 30000,          // a question that went away by itself (the other one left, the room closed): that long no new one
   away: 600000,          // for whom others are still asked while he is away
   call: 60000,           // sounds, at most that often
   hidden: 120000,        // a page in the background is not "in the game" any more
@@ -79,11 +80,20 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
   /** on whose behalf others may be asked: he is there, or he left the page not long ago and hears the sound */
   const wants = t => isReady(t) && now() >= t.m.noTill && (here(t) || now() - t.m.hereAt < T.away);
   const isOpen = g => !!g && !!g.host && games.get(g.id) === g && !g.racing && !(g.m && g.m.priv) && humans(g).length < MAX;
-  const inviting = g => isOpen(g) && !!g.m && g.m.told && !!tabOf(g.host) && !g.host.away;
-  function roomFor(t) {
-    const list = [...games.values()].filter(g => inviting(g) && !t.m.no.has(g.id) && proto(tabOf(g.host)) === proto(t) && tabOf(g.host) !== t);
+  const hostAt = g => { const t = tabOf(g.host); return t && t.m ? t.m.where : 'room'; };
+  function room(t, fits) {
+    const list = [...games.values()].filter(g => isOpen(g) && !!g.m && !!tabOf(g.host) && !g.host.away && fits(g) && !t.m.no.has(g.id) && proto(tabOf(g.host)) === proto(t) && tabOf(g.host) !== t);
     return list.sort((a, b) => humans(b).length - humans(a).length || a.id - b.id)[0] || null;
   }
+  const opened = g => now() - g.m.at >= T.first;                         // its page is up: a lobby that is to be private has said so
+  /** a room he may be told of */
+  const roomFor = t => room(t, g => g.m.told);
+  /** where somebody goes who said yes: also a room whose creator still waits for the others to be told (he is not in its settings, where he
+   *  may be making it private). Without it the yes made a second room beside the first, and both sat alone (2026-12-27, #109 and #110) */
+  const roomNow = t => room(t, g => g.m.told || opened(g) && hostAt(g) !== 'sub');
+  /** a room that is just being opened: nobody else has to make one */
+  const roomSoon = t => room(t, g => !g.m.told && !opened(g));
+  const quiet = t => now() < (t.m.quietTill || 0);
   const maker = () => all().find(t => t.m.going && t.m.going.make) || null;
   function numbers() {
     const n = now();
@@ -112,7 +122,7 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
     const o = t.m.offer;
     if (o.game && isOpen(games.get(o.game))) return true;
     if (o.game) return false;
-    if (maker() || roomFor(t)) return true;
+    if (maker() || roomNow(t) || roomSoon(t)) return true;
     return all().some(x => x !== t && isReady(x) && now() >= x.m.noTill && (o.kind === 'found' ? here(x) || !!x.m.offer : x.vip === o.from));
   }
   function go(t, g) {
@@ -128,10 +138,10 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
   }
   function accept(t, auto) {
     note(t, { e: 'ans', k: t.m.offer.kind, a: 'yes', auto, ms: now() - t.m.offer.at });
-    const o = t.m.offer, want = o.game ? games.get(o.game) : null, g = isOpen(want) ? want : roomFor(t);
+    const o = t.m.offer, want = o.game ? games.get(o.game) : null, g = isOpen(want) ? want : roomNow(t);
     if (g) { go(t, g); return; }
     if (o.game) { off(t, 'gone'); return; }
-    if (maker()) { t.m.offer = null; t.m.going = { game: 0, make: false, at: now() }; send(t, { t: 'wait' }); return; }
+    if (maker() || roomSoon(t)) { t.m.offer = null; t.m.going = { game: 0, make: false, at: now() }; send(t, { t: 'wait' }); return; }
     if (!holds(t)) { off(t, 'gone'); return; }
     go(t, null);
   }
@@ -159,8 +169,8 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
       if (t.m.join && now() >= t.m.noTill) {
         if (!here(t)) call(t, 'g' + g.id, cleanWho(g.host.persona));
         else if (t.m.where !== 'race') offer(t, 'found', g, null, humans(g).length);
-        else if (t.m.races && t.m.ask) { offer(t, 'line', g, null, humans(g).length); g.m.racers++; }
-      } else if (!t.m.join && t.m.ask && here(t) && (t.m.where !== 'race' || t.m.races)) {
+        else if (t.m.races && t.m.ask && !quiet(t)) { offer(t, 'line', g, null, humans(g).length); g.m.racers++; }
+      } else if (!t.m.join && t.m.ask && !quiet(t) && here(t) && (t.m.where !== 'race' || t.m.races)) {
         offer(t, t.m.where === 'race' ? 'line' : 'ask', g, null, humans(g).length);
         if (t.m.where === 'race') g.m.racers++;
       } else continue;
@@ -168,7 +178,8 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
     }
     if (maker()) return;                                               // the next look finds its room
     // nobody has a room: two who want to race are brought together, and one who does is worth a question to the others
-    const waiting = all().filter(t => wants(t) && !roomFor(t));
+    // (a room that opens now is told to them in a moment: no second one beside it)
+    const waiting = all().filter(t => wants(t) && !roomNow(t) && !roomSoon(t));
     if (!waiting.length) return;
     const there = waiting.filter(t => here(t) && t.m.where !== 'race');
     if (waiting.length > 1) {
@@ -176,14 +187,14 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
         const others = waiting.filter(x => x !== t), best = others.find(here) || others[0];
         if (t.m.offer) continue;
         if (!here(t)) { if (others.some(here)) call(t, 'w' + best.vip, who(best)); continue; }
-        if (t.m.where === 'race') { if (t.m.races && t.m.ask) offer(t, 'line', null, best, others.length); continue; }
+        if (t.m.where === 'race') { if (t.m.races && t.m.ask && !quiet(t)) offer(t, 'line', null, best, others.length); continue; }
         if (there.length > 1) offer(t, 'found', null, best, others.filter(here).length);
       }
     }
     if (there.length > 1) return;
     const from = there[0] || waiting.sort((a, b) => b.m.hereAt - a.m.hereAt)[0];
     for (const t of all()) {
-      if (t === from || !free(t) || t.m.offer || t.m.join || !t.m.ask || !here(t) || proto(t) !== proto(from)) continue;
+      if (t === from || !free(t) || t.m.offer || t.m.join || !t.m.ask || quiet(t) || !here(t) || proto(t) !== proto(from)) continue;
       if (t.m.where !== 'race') offer(t, 'ask', null, from);
       else if (t.m.races) offer(t, 'line', null, from);
     }
@@ -269,13 +280,13 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ctl, ready,
       if (here(t)) m.hereAt = n;
       if (m.offer && (!free(t) || !m.yes)) off(t, 'elsewhere');
       if (m.offer && n - m.offer.at > (m.offer.kind === 'ask' ? T.ask : T.offer)) refuse(t, true);
-      if (m.offer && !holds(t)) off(t, 'gone');
+      if (m.offer && !holds(t)) { if (m.offer.kind !== 'found') m.quietTill = n + T.quiet; off(t, 'gone'); }
       if (m.going && n - m.going.at > T.make) { log(`match: ${who(t)} did not arrive`); note(t, { e: 'fail', why: 'time' }); m.going = null; send(t, { t: 'off', id: 0, why: 'failed' }); }
     }
     for (const g of [...games.values()]) if (g.host && g.m) { codeAgain(g); if (g.m.auto) serverRoom(g); else ownRoom(g); }
     // who waits for a room that nobody makes any more: the first of them makes it
     const lost = all().filter(t => t.m.going && !t.m.going.make && !t.m.going.game);
-    if (lost.length && !maker()) { const g = roomFor(lost[0]); if (g) for (const t of lost) go(t, g); else go(lost[0], null); }
+    if (lost.length && !maker()) { const g = roomNow(lost[0]); if (g) for (const t of lost) go(t, g); else if (!roomSoon(lost[0])) go(lost[0], null); }
     matching();
     const c = numbers(), text = JSON.stringify(c);
     for (const t of all()) if (t.m.yes && (text !== sent || !t.m.told)) { t.m.told = true; send(t, { t: 'n', ...c }); }

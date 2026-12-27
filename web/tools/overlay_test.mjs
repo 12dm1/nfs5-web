@@ -205,6 +205,32 @@ try {
       for (const p of [a, b]) { const c = await cars(p); if (c.some(x => !x[0])) bad = `${p.tag}: no car name in slot ${c.findIndex(x => !x[0])}`; }
     } finally { clearInterval(wake); }
   }
+  if (CASE === 'twice') {                                           // the server's room races again: --finish (the autopilot to the flag, else both quit), --third <s> (a player comes in that long after the creator left the race), --hide <s> [--show <s>] (the creator is in another tab from that long after the race's end on, and back again)
+    const yes = { yes: true, join: false, races: true }, third = +arg('third', -1), finish = process.argv.includes('--finish');
+    const a = await open('A', 'NETTEST_QUITNET=1', yes); await sleep(2500); const b = await open('B', 'NETTEST_QUITNET=1', { ...yes, join: true }); await sleep(2500);
+    const c = third >= 0 ? await open('C', 'NETTEST_QUITNET=1', yes) : null, all = [a, b, c].filter(Boolean);
+    const wake = setInterval(() => { for (const p of all) if (!p.busy) void p.page.mouse.move(600 + Math.random() * 40, 700).catch(() => {}); }, 2000);
+    const drive = finish ? setInterval(() => { for (const p of [a, b]) void p.page.evaluate(() => { const m = globalThis.game.memory.buffer, u = new Uint32Array(m), own = u[0x65741C >> 2]; if (own < 16) u[(0x6C3000 + 0x144 + own * 0x580) >> 2] = 1; }).catch(() => {}); }, 1000) : 0;
+    try {
+      let m = mark(); await Promise.all(all.map(p => menu(p)));
+      await line(/^\[A\].*offer \d+: ask|^\[C\].*offer \d+: ask/, 20, m); const asked = lines.slice(m).some(l => /^\[C\].*offer \d+: ask/.test(l)); say('asked: A' + (asked ? ' and C' : '')); await a.msg('Join');
+      await line(/^\[A\].*went ok/, 30, m); await line(/^\[B\].*went ok/, 40, m); say('both in the room'); await sleep(1500); await b.press('READY');
+      await line(/starts by itself/, 70, m); await Promise.all([line(/^\[A\].*at net/, 60, m), line(/^\[B\].*at net/, 60, m)]); say('race 1'); if (c) { await c.cmd('go 99999'); await line(/^\[C\].*went gone/, 40, m); say('C waits in the list of games'); } await sleep(+arg('race', 6) * 1000);
+      m = mark(); const hide = +arg('hide', -1), show = +arg('show', -1);
+      const tab = h => a.page.evaluate(h => { const g = globalThis; g.__raf ??= g.requestAnimationFrame; g.__held ??= []; g.requestAnimationFrame = h ? f => { g.__held.push(f); return 0; } : g.__raf; if (!h) for (const f of g.__held.splice(0)) g.__raf(f);
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => h ? 'hidden' : 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }, h);
+      if (hide >= 0) void line(/ A returning to frontend/, 450, m).then(async () => { await sleep(hide * 1000); await tab(true); say('A goes to another tab'); if (show >= 0) { await sleep(show * 1000); await tab(false); say('A is back in his tab'); } }).catch(e => say(e.message));
+      if (finish) { await line(/ B returning to frontend/, 420, m); await line(/ A returning to frontend/, 120, m); }
+      else { await b.cmd('quit'); await sleep(3000); await a.cmd('quit'); await line(/ A returning to frontend/, 25, m); }
+      say('A has left the race'); const left = Date.now();
+      if (c) { await sleep(third * 1000); await c.cmd('go ' + /game #(\d+)/.exec(lines.filter(l => /is the server's/.test(l)).pop())[1]); }
+      await line(/ A is back in the menu/, 100, m); const took = (Date.now() - left) / 1000; say(`A is back after ${took.toFixed(1)} s`); await a.shot('twice_a'); await a.dump('back');
+      if (c) await line(/^\[C\].*went ok/, 30, m);
+      await sleep(3000); m = mark(); for (const p of all.slice(1)) await p.press('READY').catch(e => say(e.message));
+      await line(/^\[A\].*START RACE/, 80, m); await line(/race start/, 10, m); say('race 2 starts by itself');
+      if (took > 19) bad = `the creator's page did not open: ${took.toFixed(1)} s`;
+    } finally { clearInterval(wake); clearInterval(drive); await a.shot('twice_end'); }
+  }
   if (CASE === 'phone') {                                            // --size 393x700|844x390 --do no|ask|line: a touch screen has a button, large windows, the line at the top
     const [w, h] = arg('size', '393x700').split('x').map(Number), act = arg('do', 'ask'), name = (w > h ? 'side_' : 'upright_');
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), p = await ctx.newPage();

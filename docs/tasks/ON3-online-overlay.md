@@ -94,3 +94,27 @@ Not tested: a real gamepad, a phone, the sound in a background tab, more than tw
 
 Went out with TOD1-TOD3 on 2026-12-27. Data: `settingsMP.lay` changed besides the list of TOD1; new server files `web/online/match.mjs`, `web/online/stats.mjs` (`push-web.sh` copies the folder).
 Page, game module and online server belong together; an older page works on, it is counted and never asked.
+
+## After the release: fixes of 2026-12-27 (in the evening release)
+
+From the first hour on the site. Page and online server both change: the page part asks every open page to reload, the server part
+needs a restart with an empty lobby.
+
+- **A yes goes to the room that is there** (`web/online/match.mjs` `roomNow`, `roomSoon`). Ace was asked for Harry, Porsche made a room (#109), Ace
+  said yes 5 s later and was sent to make a second one (#110): a room counted only once the others had been told of it, 10 s after it was made. Now a
+  yes leads into any open room, also in those 10 seconds. Not into one whose creator is in its settings (he may be making it private); one younger than
+  2.5 s is waited for. While such a room is there nobody is asked for a second one.
+- **A question that went away by itself is not asked again for 30 s** (`T.quiet`): Carlton got three in 9 s. Not for "Join when possible": who ticked it
+  is told at once. After "Not now" the 10 minutes stay as they were.
+- **No storage** (`web/src/host/storage.ts`): Firefox refuses OPFS in a private window, with "Never remember history" and with blocked cookies
+  (SecurityError at the first call; Firefox 162, tried in all three), and the game did not start (two players on 2026-12-27). It now plays from memory
+  (`cfg.saves` 'memory', which was in the I/O worker but never switched on) and says "Private window or blocked cookies: your progress will not be
+  saved." No cloud saves there. A storage that does not answer is asked again after 15 s and given up after 40 s, with a text of its own.
+  Why it did not answer one player after a reload is open: nine reloads of Firefox here took 0.5-0.6 s each.
+- **Error reports have the text in Firefox and Safari** (`main.ts` `errText`): their stacks come without the message.
+
+Tests: `lobby_test.mjs` (three new cases, they fail on the code before), `no_storage_test.mjs` (Chrome with a storage that refuses or is silent, a
+race without it; `--firefox private [--window]`, `--firefox reload`), `overlay_test.mjs --case twice` (a server's room races a second time).
+
+Open: room #104. Its creator's game did not answer "room start" after the first race; the page had been in the background while the menus loaded. Not
+reproduced (headless Chrome cannot hide a tab). `lan.ts` says "Connection lost" after 2.5 s of silence though the connection may be fine.
