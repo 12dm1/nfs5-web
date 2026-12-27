@@ -1,6 +1,7 @@
 // Starting the game process from the page: the shared memory, the control
 // and RPC blocks, the I/O worker and a pool of game-thread workers.
 import { CTL_EXIT, CTL_INTS, CTL_NEXT_TID, CTL_POOL, MAX_THREADS, POOL_IDLE, POOL_NONE, POOL_RUN_MAIN, RPC_BYTES, type BootConfig, type ToPage } from './proto';
+import type { NoStorage } from './storage';
 import { tzEnv } from './tz';
 import { movieCodec } from './movie';
 import { allocMemory, memoryTries } from './memory';
@@ -18,6 +19,8 @@ export interface ProcessOptions {
   onSaved?: (path: string) => void;
   /** a line of the host's own for the log, from no game thread (the I/O worker's "[data] ...") */
   onNote?: (s: string) => void;
+  /** the I/O worker got no storage from the browser: the game plays from memory (storage.ts) */
+  onNoSaves?: (why: NoStorage) => void;
   /** the browser deleted the save folder during the game, and the I/O worker made an empty one: the saves back into
    *  it, before the game's next save there (the I/O worker holds every save call until this resolves, 12 s at most) */
   onSaveGone?: () => Promise<void>;
@@ -53,7 +56,7 @@ function memoryPagesOf(mod: WebAssembly.Module): number | null {
  *  threads, and with 8 or 10 workers at first the 10th waited up to 15 ms for one. */
 const POOL_START = 12, POOL_SPARE = 2;
 /** how long the I/O worker may take to say it is ready (startProcess) */
-const IO_START_MS = 45_000;
+const IO_START_MS = 75_000;      // (the storage alone may take 40 s: storage.ts)
 
 export async function startProcess(o: ProcessOptions): Promise<GameProcess> {
   const pool = Math.min(o.pool ?? 24, MAX_THREADS);
@@ -108,6 +111,7 @@ export async function startProcess(o: ProcessOptions): Promise<GameProcess> {
     io.onmessage = (e) => {
       if (e.data.t === 'io-ready') { clearTimeout(late); res(); }
       else if (e.data.t === 'io-error') { clearTimeout(late); rej(new Error(e.data.msg)); }
+      else if (e.data.t === 'no-saves') o.onNoSaves?.(e.data.why);
       else if (e.data.t === 'log') o.onNote?.(e.data.s);
     };
     io.postMessage({ memory, ctl: ctlBuf, rpc, cfg });

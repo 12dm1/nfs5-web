@@ -20,3 +20,6 @@ wants to tell.
 Checked in headless Chrome with the real page: a normal start sends nothing; an exception, a rejection and a destroyed GPU device arrive
 as one line each; of nine more errors in a row only two get through (5 in all); broken JSON, a wrong version and more than 4 KB are
 dropped.
+
+2026-12-27 (UP1): a report also says where the game was: `stage` load, menu, loading or race, `track` in a race, `secs` since the page opened, `up` the pictures
+sent to the card in the last 8 s and the busiest second of them. Before that `stage` said "menu" in a race too.

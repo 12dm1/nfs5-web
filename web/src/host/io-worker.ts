@@ -17,6 +17,7 @@ import {
 } from './proto';
 import { BLOCK, CACHE_DIR, av1Path, songsPath, blockRuns, cacheKey, cacheOpen, dataUrl, openCacheFile, putBlock, runUrl, type CacheFile, type Manifest } from './datacache';
 import { movieClose, movieDecode, movieOpen } from './movie';
+import { openSaves } from './storage';
 
 interface Init { memory: WebAssembly.Memory; ctl: SharedArrayBuffer; rpc: SharedArrayBuffer; cfg: BootConfig }
 
@@ -523,7 +524,7 @@ function recover(): Promise<void> {
 }
 
 // ----------------------------------------------- playing without saving ----
-// cfg.saves 'memory' (shell.ts: the save folder did not answer, and the player started the game anyway): /save is a
+// cfg.saves 'memory' (main.ts, storage.ts: the browser refuses its storage or does not answer): /save is a
 // folder in this worker's memory, made of the files of the save folder that read at the start (no sync handle is opened
 // there, nothing is made, written, moved or removed), and every write of the game's goes into it alone: gone with the
 // game.  These classes answer as much of the OPFS handles' API as this worker uses, so the code above and below runs on
@@ -969,9 +970,15 @@ onmessage = async (e: MessageEvent<Init | { t: 'save-ready' }>) => {
       saveRoot = await memorySaves(opfs, rootLate);
       try { cacheDir = opfs && await within(opfs.getDirectoryHandle(CACHE_DIR, { create: true }), MEM_CALL_MS); } catch { cacheDir = null; }
     } else {
-      const opfs = await navigator.storage.getDirectory();
-      saveRoot = await opfs.getDirectoryHandle(cfg.saveDir, { create: true });
-      try { cacheDir = await opfs.getDirectoryHandle(CACHE_DIR, { create: true }); } catch { cacheDir = null; }
+      const s = await openSaves(cfg.saveDir, note);
+      if ('why' in s) {                              // (the page saw it a moment ago: this worker has no luck)
+        cfg.saves = 'memory'; note(`[save] the browser's storage in the I/O worker: ${s.why}, ${s.error}`);
+        (self as unknown as Worker).postMessage({ t: 'no-saves', why: s.why });
+        saveRoot = await memorySaves(null, s.why === 'late'); cacheDir = null;
+      } else {
+        saveRoot = s.dir;
+        try { cacheDir = await s.root.getDirectoryHandle(CACHE_DIR, { create: true }); } catch { cacheDir = null; }
+      }
     }
     await loadManifest();
     fds.set(3, { mount: 'data', kind: 'dir', path: '', pos: 0, append: false, node: dataRoot, preopen: '/data' });

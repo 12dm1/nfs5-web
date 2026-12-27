@@ -61,7 +61,7 @@ const ERROR_LOG = arg('error-log', '');
 // the public site: without it the page has no tool and /night-look, /night-mark are not there (and deploy/push-web.sh does not send its module)
 const NIGHT = arg('tune', '') ? (await import('./nightlook.mjs')).createNightLook(path.resolve(arg('tune', ''))) : null;
 let errorBytes = 0; try { if (ERROR_LOG) errorBytes = fs.statSync(ERROR_LOG).size; } catch { /* new */ }
-const ERROR_KEYS = { kind: 's', msg: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n' };
+const ERROR_KEYS = { kind: 's', hint: 's', msg: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n', secs: 'n', track: 's', up: 's' };
 function errorLine(text) {
   let j; try { j = JSON.parse(text); } catch { return null; }
   if (!j || j.v !== 1) return null;

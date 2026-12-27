@@ -6,6 +6,7 @@
 // CLOUD1: a signed-in player's saves are brought from the cloud before the game starts and sent after every save
 // (cloud/sync.ts).
 import { startProcess } from './host/process';
+import { openSaves, type NoStorage } from './host/storage';
 import { HostKind } from './host/abi';
 import { MANIFEST_URL, DATA_BASE } from './host/datacache';
 import { attachRenderer, raceMode } from './gpu/renderer';
@@ -15,10 +16,11 @@ import { attachTouch } from './touch';
 import { attachSoftKeyboard } from './softkb';
 import { attachTouchBar } from './touchbar';
 import { startCloud, type CloudSync } from './cloud/sync';
-import { gfx, gfxChosen, gfxEnv, isMobile, setGfxForTest } from './quality';
+import { gfx, gfxChosen, gfxEnv, setGfxForTest } from './quality';
 import { modsEnv } from './mods';
 import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
+import { checkBrowser, hintOf, osName, showHint } from './cannot';
 import { startOverlay } from './online';
 declare const __BUILD__: string;
 
@@ -28,20 +30,29 @@ const q = dev ? new URLSearchParams(location.search) : new URLSearchParams();
 setGfxForTest(q.get('gfx'));
 
 // ERR1: automatic error reports to the server (no player action). At most 5 per page load; each carries the error,
-// the GPU adapter, the system, the graphics profile and how far the game got (frames drawn). No player name or account.
-const _err = { n: 0, adapter: '', frames: () => 0, stage: 'load' };
-function reportError(kind: string, msg: string) {
+// the GPU adapter, the system, the graphics profile, how far the game got (frames drawn, seconds), where it was (menu, loading, race and
+// its track) and how many textures it loaded just before. No player name or account.
+const _err = { n: 0, adapter: '', frames: () => 0, where: (): { stage: string; track?: string; up?: string } => ({ stage: 'load' }) };
+function reportError(kind: string, msg: string, hint = '') {
   if (!devInfo?.errors || _err.n >= 5) return;
   _err.n++;
-  const body = JSON.stringify({ v: 1, kind, msg: String(msg).slice(0, 400), adapter: _err.adapter, os: osName(), gfx: gfx(), size: `${screen.width}x${screen.height}`, stage: _err.stage, frames: _err.frames() });
+  const body = JSON.stringify({ v: 1, kind, hint, msg: String(msg).slice(0, 400), adapter: _err.adapter, os: osName(), gfx: gfx(), size: `${screen.width}x${screen.height}`, frames: _err.frames(), secs: Math.round(performance.now() / 1000), ..._err.where() });
   void fetch('/error', { method: 'POST', body, keepalive: true }).catch(() => {});
 }
+/** an error in words: the stack of Firefox and Safari is without the message, and empty for some errors */
+const errText = (e: unknown): string => {
+  if (!(e instanceof Error)) return String(e);
+  const head = `${e.name}: ${e.message}`;
+  // (indented as in Chrome: the server's log takes the line ends out)
+  return !e.stack ? head : e.message && e.stack.includes(e.message) ? e.stack : `${head}\n${e.stack.trim()}`.replace(/\n/g, '\n    ');
+};
 window.addEventListener('error', e => reportError('exception', e.message + (e.filename ? ` at ${e.filename.replace(/.*\//, '')}:${e.lineno}` : '')));
-window.addEventListener('unhandledrejection', e => reportError('rejection', e.reason instanceof Error ? (e.reason.stack ?? e.reason.message).slice(0, 400) : String(e.reason).slice(0, 400)));
+window.addEventListener('unhandledrejection', e => reportError('rejection', errText(e.reason)));
 // NOW1: the PLAY page's "playing now": an open game page says it is here once a minute (a random id per tab, nothing else)
 {
-  const id = sessionStorage.getItem('here') || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
-  sessionStorage.setItem('here', id);
+  let kept: string | null = null; try { kept = sessionStorage.getItem('here'); } catch { /* storage off */ }
+  const id = kept || Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+  try { sessionStorage.setItem('here', id); } catch { /* storage off: a new id at every load */ }
   // only while the tab is shown: a game left in a background tab is not someone playing
   const here = () => { if (!document.hidden) void fetch('/here', { method: 'POST', body: id, keepalive: true }).then(r => r.status === 200 ? r.json() : null)
     .then((j: { v?: string } | null) => { if (j?.v && j.v !== __BUILD__) newVersion(); }).catch(() => {}); };
@@ -54,9 +65,9 @@ const setStatus = (s: string) => { statusEl.textContent = s; };
 const toastEl = document.getElementById('toast')!;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 /** a line for the player over the game, for 9 s */
-const toast = (s: string) => {
+const toast = (s: string, ms = 9000) => {
   toastEl.textContent = s; toastEl.classList.add('on');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), 9000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
 };
 const touchBar = attachTouchBar(canvas, toast);
 
@@ -102,14 +113,8 @@ function displayHz(): () => number {
   requestAnimationFrame(f);
   return () => d.length ? 1000 / [...d].sort((a, b) => a - b)[d.length >> 1] : 0;
 }
-/** the kind of system and browser, no versions of the system */
-function osName(): string {
-  const u = navigator.userAgent, b = /(Firefox|Edg|OPR|Chrome|Version)\/(\d+)/.exec(u.replace(/Chrome(?=.*(Edg|OPR)\/)/, ''));
-  return `${/Android/.test(u) ? 'Android' : /Windows/.test(u) ? 'Windows' : /iPhone|iPad/.test(u) || (/Macintosh/.test(u) && isMobile()) ? 'iOS' : /Mac/.test(u) ? 'macOS' : /CrOS/.test(u) ? 'ChromeOS' : 'Linux'}, ${b ? (b[1] === 'Version' ? 'Safari' : b[1]) + ' ' + b[2] : '?'}`;
-}
-
 async function main() {
-  if (!crossOriginIsolated) throw new Error('the page is not cross-origin isolated (COOP/COEP headers)');
+  await checkBrowser();
   const info = await (await fetch('/nfs5.json', { cache: 'no-cache' })).json();
   setStatus('Loading the game module...');
   const module = await WebAssembly.compileStreaming(fetch('/nfs5.wasm', { cache: 'no-cache' }));
@@ -127,8 +132,15 @@ async function main() {
     await w.close();
   }
   const saveDir = q.get('save') ?? 'save';
+  // a private window of Firefox gives no storage: the game plays from memory, and says so (and no cloud: it would sync nothing)
+  let noSaves: NoStorage | null = null, inMenu = false;
+  const sayNoSaves = () => { if (noSaves && inMenu) toast(noSaves === 'refused' ? 'Private window or blocked cookies: your progress will not be saved.'
+    : `The browser\'s storage ${noSaves === 'late' ? 'does not answer' : 'does not work'}: your progress will not be saved. Close the other tabs of the game and reload the page.`, 25000); };
+  setStatus('Opening the saves...');
+  const saves = await openSaves(saveDir, s => log(s));
+  if ('why' in saves) { noSaves = saves.why; log(`[save] the browser's storage: ${saves.why}, ${saves.error}: playing without saving`); }
   let cloud: CloudSync | null = null;
-  if (q.get('nocloud') !== '1') {
+  if (q.get('nocloud') !== '1' && !noSaves) {
     setStatus('Cloud saves...');
     cloud = await startCloud({ saveDir, note: s => log(s), tell: s => { log('[cloud] ' + s); toast(s); } });
     if (cloud) addEventListener('pagehide', () => void cloud!.flush());
@@ -136,10 +148,11 @@ async function main() {
   setStatus('Starting the game...');
   const p = await startProcess({
     module,
-    cfg: { args: ['nfs5', '/data/PORSCHE.EXE'], env, dataBase: DATA_BASE, manifestUrl: MANIFEST_URL, saveDir },
+    cfg: { args: ['nfs5', '/data/PORSCHE.EXE'], env, dataBase: DATA_BASE, manifestUrl: MANIFEST_URL, saveDir, ...(noSaves ? { saves: 'memory' as const } : {}) },
     initialPages: info.pages,
     onLog: (s, _fd, tid) => log(`[${tid}] ${s}`),
     onNote: s => log(s),
+    onNoSaves: why => { noSaves = why; sayNoSaves(); },
     // the game wrote or removed a save: to the cloud a few seconds later (paths are the save folder's, any case)
     onSaved: path => { if (/^savedata\//i.test(path)) cloud?.changed(); },
     onRemoved: path => { if (/^savedata\//i.test(path)) cloud?.changed(); },
@@ -165,10 +178,10 @@ async function main() {
   const r = await p.registered(HostKind.Gpu);
   const stats = await attachRenderer(p.memory, r.ptr, canvas, log, shots, Number(q.get('gpuload')) || 0, env.HEADLIGHTS !== '0');   // the lamps' glare goes with the new headlights (mods.ts)
   g.stats = stats;
-  _err.adapter = stats.adapter; _err.frames = () => stats.frames; _err.stage = 'menu';
-  stats.onDeviceLost = msg => reportError('gpu-lost', msg);
-  raceState(() => { const r = !!(stats.game.flags() & RACE); _err.stage = r ? 'race' : 'menu'; return r; });
-  setStatus('');
+  _err.adapter = stats.adapter; _err.frames = () => stats.frames; _err.where = stats.where;
+  stats.onDeviceLost = msg => { reportError('gpu-lost', msg, 'lost'); showHint('lost', msg, stats.adapter); };      // the picture stands still from here on
+  raceState(() => !!(stats.game.flags() & RACE));
+  setStatus(''); inMenu = true; sayNoSaves();
   // TOD2: the night tool, only from a server started with --tune; a file of its own that the site does not get (deploy/push-web.sh)
   if (devInfo?.tune) void (import(new URL('./nighttool.js', import.meta.url).href) as Promise<typeof import('./nighttool')>).then(m => m.startNightTool({ canvas, memory: p.memory, ring: r.ptr, toast,
     shot: () => new Promise((res, rej) => { const t = setTimeout(() => { stats.grab = null; rej(new Error('no frame')); }, 3000); stats.grab = (px, w, h) => { clearTimeout(t); res({ px, w, h }); }; }) }))
@@ -194,4 +207,4 @@ async function main() {
     last = stats.frames;
   }, 5000); }
 }
-main().catch(e => { const m = e instanceof Error ? (e.stack ?? e.message) : String(e); log('[page error] ' + m); reportError('page-error', m); setStatus('Error: ' + m); });
+main().catch(e => { const m = errText(e), h = hintOf(e, m); log(`[page error] (${h}) ${m}`); reportError('page-error', m, h); showHint(h, m); });
