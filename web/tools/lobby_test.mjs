@@ -88,7 +88,7 @@ function world() {
     c.raw = (d, reliable = true) => {
       const f = Buffer.alloc(7 + d.length);
       f[0] = 0x3d; f.writeUInt16BE(c.last, 1); f.writeUInt16BE(reliable ? c.seq++ : 0xfffe, 3); f[6] = d.length; d.copy(f, 7);
-      ng.datagram(c.key, rinfo, f); c.acked = c.last;
+      const told = c.last; ng.datagram(c.key, rinfo, f); c.acked = told;       // not what came meanwhile
       settle();
     };
     // the link's own acknowledgement (00596080): the server sends the next ones after it (CHAT1)
@@ -124,6 +124,7 @@ function world() {
       return phase === 0 ? (lo & m) === m : phase === 1 ? (hi & m) === m : phase === 2 ? (lo & m) === 0 : (hi & m) === 0;
     };
     c.say = t => { const x = Buffer.concat([Buffer.alloc(4), Buffer.from(t + '\0', 'latin1')]); x[0] = 0xbb; x.writeUIntBE(0xffffff, 1, 3); c.raw(x); };
+    c.ping = () => ng.datagram(c.key, rinfo, Buffer.from([0x2a]));       // the game's answer to the server's keepalive
     c.finish = t => c.msg(0xb7, t, 3200);
     c.toMenu = () => { c.msg(0xb7, -1, -1); c.msg(0xb7, -2, -1); };
     c.ready = s => (c.info.get(s) || {})[READY];
@@ -342,6 +343,38 @@ test('CHAT1: a chat line does not wait behind a flood of setup records', () => {
   for (let i = 0; i < 6 && !j.chat.some(t => /x59/.test(t)); i++) { const t = Date.now; Date.now = () => t() + 1500 * (i + 1); v.ng.tick(); Date.now = t; j.ack(); v.settle(); }
   check(j.chat.some(t => /x59/.test(t)), `the last line did not come (${j.last - from} messages taken)`);
   same(j.car(h.slot), RACER, 'the creator\'s car at the end');
+});
+
+// STUCK1 (2026-12-27, room #126): the others left while the race loaded, the last game hung with its page open: the room stood for 85 minutes
+for (const alone of [true, false]) test(`STUCK1: ${alone ? 'the last player' : 'everybody'} hangs in the loading: the room goes`, w => {
+  const h = w.client('h'), j = w.client('j'), k = w.client('k'), g = h.create(PVP, RACER), real = Date.now; let ahead = 0;
+  j.enter(g, 82); k.enter(g, 82); h.msg(0xb3);
+  const list = alone ? [j] : [h, j, k];
+  if (alone) { h.toggle(); j.toggle(); w.ng.drop(h.key); w.ng.drop(k.key); }
+  // the page is open: its game answers the server, nothing else comes from it
+  const wait = s => { for (let i = 0; i < s; i += 5) { ahead += 5000; for (const c of list) c.ping(); w.ng.tick(); w.settle(); } };
+  Date.now = () => real() + ahead;
+  try {
+    wait(280); check(w.ng.games.get(g.id) === g, 'the room went too early');
+    list[0].set(LOADING, g.order.indexOf(list[0].obj()), 3); wait(280); check(w.ng.games.get(g.id) === g, 'the room of one who still loads went');
+    wait(40); check(!w.ng.games.get(g.id), 'the room stands'); same(w.ng.status().games.length, 0, 'games in the status');
+    for (const c of list) check(c.obj(), `${c.name} was put out at once`);
+    // one comes out of its loading after all: it drives alone, then the lobby says why
+    const late = list[0]; late.msg(0xc5); check(late.running, 'its own race does not start'); late.toMenu(); late.set(READY, late.slot, 0);
+    wait(30); same(late.obj().game, null, 'its game after the menu'); check(late.chat.some(t => /did not start/.test(t)), 'the lobby does not say why');
+    wait(700); for (const c of list.slice(1)) check(!c.obj(), `${c.name} hangs for 17 minutes and is still a player`);
+    check(late.obj(), 'the one in the lobby was put out');
+  } finally { Date.now = real; }
+});
+
+test('STUCK1: a player the others went on without does not stop their clock when it is back', w => {
+  const h = w.client('h'), j = w.client('j'), g = h.create(PVP, RACER), real = Date.now; let ahead = 0;
+  j.enter(g, 82); h.msg(0xb3); h.toggle();
+  Date.now = () => real() + ahead;
+  try { for (let i = 0; i < 160; i += 5) { ahead += 5000; h.ping(); j.ping(); w.ng.tick(); w.settle(); } } finally { Date.now = real; }
+  check(j.obj().game !== g && w.ng.games.get(g.id) === g, 'the others did not go on');
+  h.msg(0xc5); const watch = g.watch; j.msg(0xc5); j.toMenu();
+  check(watch && g.watch === watch && !watch._destroyed, 'the race of the others lost its watch');
 });
 
 test('NET3: a player who presses Esc in the loading barrier does not hang the others', () => {

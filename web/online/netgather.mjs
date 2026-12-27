@@ -891,7 +891,7 @@ function startClock(g) {
 }
 function detach(m, g, text) {
   log(`  game #${g.id}: goes on without ${m.account}: ${text}`);
-  const alone = { ...g, host: null, racing: g.racing && !m.raceGone, clock: null, frameTimer: null, members: [m], setup: new Map(), closedText: text, tournament: null,
+  const alone = { ...g, host: null, racing: g.racing && !m.raceGone, clock: null, frameTimer: null, watch: null, members: [m], setup: new Map(), closedText: text, tournament: null,
     frames: (g.frames || []).slice(), grid: null, toggles: m.toggles ? { ...m.toggles } : { 0: 0, 8: 0 } };                 // it may still come out of its loading
   if (alone.racing) startClock(alone);
   g.members = g.members.filter(x => x !== m);
@@ -904,11 +904,14 @@ function detach(m, g, text) {
 }
 // The start barrier waits for everybody (0048CDF0, no limit but ESC). Who is behind the others and has sent nothing for
 // STUCK_MS hangs: the others start without it. Long, because a slow connection may still be fetching the track.
-const STUCK_MS = 150000, MENU_MS = 20000, GO_ON_MS = 45000;       // GO_ON_MS: the creator back in the menu, before START can leave somebody behind
+// NOBODY_MS: nobody in the room moves; HANGS_MS: one without the others is given up, its game says "Connection lost" when it can.
+const STUCK_MS = 150000, NOBODY_MS = 300000, HANGS_MS = 900000, MENU_MS = 20000, GO_ON_MS = 45000;       // GO_ON_MS: the creator back in the menu, before START can leave somebody behind
 function loadingWatch(g, now) {
   if (!g.racing || g.startTick) return;
   const done = m => m.toggles ? m.toggles[0] + m.toggles[8] : 0, people = humans(g).filter(m => !m.raceGone), first = Math.max(...people.map(done));
   for (const m of people) if (done(m) < first && now - m.activeAt > STUCK_MS && people.length > 1) detach(m, g, 'Your game did not finish loading, the others have started.');
+  // STUCK1: nobody is ahead (often one is left, the others have gone) and nobody moves: this race does not start any more, the room goes
+  if (people.length && people.every(m => m.game === g && now - m.activeAt > NOBODY_MS)) for (const m of people) detach(m, g, 'The race did not start, the game is closed.');
 }
 // The last player went back to the menu: the race is over.
 function raceOver(g) {
@@ -1397,6 +1400,7 @@ function tick() {
   for (const g of games.values()) guarded(`game #${g.id}`, () => { loadingWatch(g, now); if (g.botsDue) { g.botsDue = false; syncBots(g); } });
   for (const [key, c] of [...clients]) guarded(`the tick of ${c.account}`, () => {
     if (now - c.lastSeen > patience(c)) { dropClient(key, c, 'timed out'); return; }
+    if (c.game && c.game.racing && !c.game.startTick && games.get(c.game.id) !== c.game && now - c.activeAt > HANGS_MS) { dropClient(key, c, 'hangs in the loading'); return; }
     transmit(c.rinfo, Buffer.from([0x2a]));
     if (c.link) {
       sendAck(c);
