@@ -81,6 +81,7 @@
   #now[hidden], #now [hidden] { display: none; }
   #now b { color: var(--yellow); font-weight: 800; font-size: 24px; }
   #now #now-last { font-size: inherit; }
+  #now i { font-style: normal; }
   #now span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
   #now span.live::before { background: #4cd964; }
   /* CLOUD1: the account line and the dialogs (play.ts) */
@@ -161,7 +162,7 @@
     </div>
   </div>
   <div id="acct" aria-live="polite"></div>
-  <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span hidden><b id="now-ready">0</b> ready to race</span><span hidden><b id="now-open">0</b> open rooms</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
+  <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span hidden><b id="now-ready">0</b> ready to race</span><span hidden><b id="now-open">0</b> open room<i id="now-open-s">s</i></span><span hidden><b id="now-race">0</b> online race<i id="now-race-s">s</i> in progress</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
   <section id="video" aria-label="Video">
     <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>

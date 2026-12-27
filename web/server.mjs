@@ -106,8 +106,9 @@ async function nowInfo() {
   for (const [k, t] of here) if (now - t > 150e3) here.delete(k);
   const o = await onlineStatus();
   // online = signed in to the online lobby (every game page opens the /lan socket at its start, so tabs != online players)
-  // ready, open: ON3, who has "Join when possible" on and the rooms one can get into (web/online/match.mjs numbers)
+  // ready, open: ON3, who has "Join when possible" on and the rooms one can get into (web/online/match.mjs numbers); racing: online races going on
   return { playing: here.size, online: o ? (o.players?.length ?? 0) : null, ready: o?.now?.ready ?? null, open: o?.now?.open ?? null,
+           racing: o?.games ? o.games.filter(g => g.racing).length : null,
            lastRace: o && o.lastRace ? Math.max(0, Math.round((now - o.lastRace) / 1000)) : null };
 }
 // EA's official add-on cars (928 GTS, 959, 911 GT2, 911 GT3: their files as the packages install them, with the 928
