@@ -22,6 +22,7 @@ import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
 import { checkBrowser, hintOf, osName, showHint } from './cannot';
 import { startOverlay } from './online';
+import { crashText, errorParts, gameSaid, lastSaid, startTrace } from './errtrace';
 declare const __BUILD__: string;
 
 const devInfo = await fetch('/test-dev.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) as { dev?: boolean; perf?: boolean; errors?: boolean; tune?: boolean } | null;
@@ -33,10 +34,10 @@ setGfxForTest(q.get('gfx'));
 // the GPU adapter, the system, the graphics profile, how far the game got (frames drawn, seconds), where it was (menu, loading, race and
 // its track) and how many textures it loaded just before. No player name or account.
 const _err = { n: 0, adapter: '', frames: () => 0, where: (): { stage: string; track?: string; up?: string } => ({ stage: 'load' }) };
-function reportError(kind: string, msg: string, hint = '') {
-  if (!devInfo?.errors || _err.n >= 5) return;
+function reportError(kind: string, msg: string, hint = '', more = '') {
+  if (!devInfo?.errors || _err.n >= (kind === 'crash' ? 7 : 5)) return;      // (a crash is told after five others too)
   _err.n++;
-  const body = JSON.stringify({ v: 1, kind, hint, msg: String(msg).slice(0, 400), adapter: _err.adapter, os: osName(), gfx: gfx(), size: `${screen.width}x${screen.height}`, frames: _err.frames(), secs: Math.round(performance.now() / 1000), ..._err.where() });
+  const body = JSON.stringify({ v: 1, kind, hint, msg: String(msg).slice(0, 400), ...(more ? { more: more.slice(0, 300) } : {}), adapter: _err.adapter, os: osName(), gfx: gfx(), size: `${screen.width}x${screen.height}`, frames: _err.frames(), secs: Math.round(performance.now() / 1000), ..._err.where() });
   void fetch('/error', { method: 'POST', body, keepalive: true }).catch(() => {});
 }
 /** an error in words: the stack of Firefox and Safari is without the message, and empty for some errors */
@@ -46,7 +47,16 @@ const errText = (e: unknown): string => {
   // (indented as in Chrome: the server's log takes the line ends out)
   return !e.stack ? head : e.message && e.stack.includes(e.message) ? e.stack : `${head}\n${e.stack.trim()}`.replace(/\n/g, '\n    ');
 };
-window.addEventListener('error', e => reportError('exception', e.message + (e.filename ? ` at ${e.filename.replace(/.*\//, '')}:${e.lineno}` : '')));
+startTrace(errText);
+let brokeOnce = false;
+window.addEventListener('error', e => {
+  const p = errorParts(e, errText);
+  reportError('exception', p.msg, '', p.more);
+  // ERR2: the error alone does not say whether it hurts: 5 s after the first one, does the game still draw?
+  if (brokeOnce) return;
+  brokeOnce = true; const f = _err.frames();
+  setTimeout(() => reportError('after', `${_err.frames() - f} frames in the 5 s after the first exception${document.hidden ? ', page hidden' : ''}`), 5000);
+});
 window.addEventListener('unhandledrejection', e => reportError('rejection', errText(e.reason)));
 // NOW1: the PLAY page's "playing now": an open game page says it is here once a minute (a random id per tab, nothing else)
 {
@@ -150,7 +160,8 @@ async function main() {
     module,
     cfg: { args: ['nfs5', '/data/PORSCHE.EXE'], env, dataBase: DATA_BASE, manifestUrl: MANIFEST_URL, saveDir, ...(noSaves ? { saves: 'memory' as const } : {}) },
     initialPages: info.pages,
-    onLog: (s, _fd, tid) => log(`[${tid}] ${s}`),
+    onLog: (s, _fd, tid) => { gameSaid(s); log(`[${tid}] ${s}`); },
+    onTrap: (tid, msg, stack) => reportError('crash', crashText(tid, msg, stack), '', lastSaid()),
     onNote: s => log(s),
     onNoSaves: why => { noSaves = why; sayNoSaves(); },
     // the game wrote or removed a save: to the cloud a few seconds later (paths are the save folder's, any case)
@@ -158,9 +169,10 @@ async function main() {
     onRemoved: path => { if (/^savedata\//i.test(path)) cloud?.changed(); },
     onExit: code => {
       log(`[exit] ${code}`);
+      if (code !== 0 && code !== 134) reportError('crash', `the game ended with ${code}`, '', lastSaid());
       void cloud?.flush();
-      // a page cannot close its own tab
-      document.getElementById('stage')!.remove();
+      // a page cannot close its own tab. (A thread that broke may be followed by another one's end: the stage is gone by then)
+      document.getElementById('stage')?.remove();
       statusEl.className = 'ended';
       statusEl.innerHTML = code === 0 ? 'The game has ended. <a href="">Play again</a>' : `The game stopped with an error (${code}). <a href="">Start again</a>`;
     },

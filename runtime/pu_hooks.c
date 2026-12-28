@@ -39,6 +39,7 @@ void pu_hud_mode(void);
 void pu_hud_preview(CPU *c, int height);
 void pu_hud_text_begin(CPU *c);
 void pu_hud_text_end(CPU *c);
+void pu_hud_text_now(CPU *c, int after);
 void pu_cam_before(CPU *c);
 void pu_cam_after(CPU *c);
 void pu_cam_replay(CPU *c);
@@ -104,6 +105,8 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x4CBBF9u: pu_hud_preview(c, 1); return 1;
     case 0x41A495u: pu_hud_text_begin(c); return 1;
     case 0x41A4AEu: pu_hud_text_end(c); return 1;
+    case 0x431369u: pu_hud_text_now(c, 0); return 1;
+    case 0x43136Eu: pu_hud_text_now(c, 1); return 1;
     case 0x4C2545u: { void pu_online_chat(CPU *c); pu_online_chat(c); } return 1;
     case 0x413800u: pu_pad_input(); { void pu_netrace_frame(CPU *c), nettest_race(CPU *c), pu_online_race(CPU *c); pu_netrace_frame(c); nettest_race(c); pu_online_race(c); } pu_race_camera(c); return 1;
     case 0x40F740u: pu_pad_impact(c); return 1;

@@ -855,7 +855,12 @@ void sub_004f57a0(CPU *restrict c){
 #define HUD_VW 0x006C1F00u
 #define HUD_VH 0x006C1F04u
 #define HUD_REF_HEIGHT 480
-#define HUD_SCALE 0.67f     /* PC dx11z.ini [hud] scale: 1 would keep the 640x480 proportions */
+/* HUD_SCALE=<x>, no switch for it on the page yet: 0.67 as on the PC (dx11z.ini [hud] scale); 1 keeps the 640x480 proportions */
+static float hud_scale(void){
+    static float x = 0.0f;
+    if (x == 0.0f){ const char *e = getenv("HUD_SCALE"); x = e && *e ? (float)atof(e) : 0.67f; if (!(x >= 0.4f && x <= 1.25f)) x = 0.67f; }
+    return x;
+}
 static float g_hud_fx = 1.0f, g_hud_fy = 1.0f;
 static int g_hud_w0;        /* the screen width the race's HUD was laid out for; a live resize keeps it (race_reshape) */
 /* a piece of the HUD laid out on a screen g_hud_w0 wide, from x0 to x1, on the screen as it is now: it keeps its side */
@@ -867,7 +872,7 @@ static float hud_anchor_x(float x0, float x1){
     return x0 + (float)(sw - g_hud_w0) * side;
 }
 static void hud_virtualize(int w, int h, int *vw, int *vh){
-    float scale = (float)h / HUD_REF_HEIGHT * HUD_SCALE;
+    float scale = (float)h / HUD_REF_HEIGHT * hud_scale();
     if (scale < 1.0f) scale = 1.0f;
     *vw = (int)lroundf((float)w / scale); *vh = (int)lroundf((float)h / scale);
 }
@@ -1008,6 +1013,19 @@ void pu_hud_text_end(CPU *c){
     if (!g_hud_scaled) return;
     font_set_scale(c, g_hud_scaled, g_hud_keep_x, g_hud_keep_y);
     g_hud_scaled = 0;
+}
+/* 00431369, 0043136E: the same for a text drawn at once instead of queued (004312B0 with its 2nd argument 1): the map's "lap 1/2",
+ * the only one, kept the font's own size at every HUD size. ecx = the font */
+void pu_hud_text_now(CPU *c, int after){
+    const uint32_t ecx = c->ecx;
+    if (after) pu_hud_text_end(c);
+    else if (ecx && (g_hud_fx != 1.0f || g_hud_fy != 1.0f)){
+        g_hud_keep_x = g_hud_keep_y = 1.0f;
+        for (int i = 0; i < HUD_FONTS && g_hud_font[i].font; i++) if (g_hud_font[i].font == ecx){ g_hud_keep_x = g_hud_font[i].x; g_hud_keep_y = g_hud_font[i].y; }
+        g_hud_scaled = ecx;
+        font_set_scale(c, ecx, g_hud_keep_x * g_hud_fx, g_hud_keep_y * g_hud_fy);
+    }
+    c->ecx = ecx;
 }
 
 /* ---- Widescreen (PC wrapper camera_hooks.cpp, P0-P7): Hor+ for a race mode wider than 4:3. The game's two perspective calls

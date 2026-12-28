@@ -23,3 +23,33 @@ dropped.
 
 2026-12-27 (UP1): a report also says where the game was: `stage` load, menu, loading or race, `track` in a race, `secs` since the page opened, `up` the pictures
 sent to the card in the last 8 s and the busiest second of them. Before that `stage` said "menu" in a race too.
+
+## ERR2: more than "Script error." (2026-12-28, not released yet)
+
+Ten reports of 2026-12-27/28 from iPhones and an iPad (Safari 26 and 27) said only "Script error.": no file, no line. A browser hides an exception that way
+when the script is not of the page's own origin: an extension's, or one that the app around the page adds. All our scripts are our own.
+
+- `web/src/errtrace.ts`: on WebKit only (every browser of an iPhone, Safari on a Mac) the callbacks given to `addEventListener`, the timers and
+  `requestAnimationFrame` run in a try/catch that notes the text and the stack and throws on. Other browsers are left alone.
+- `msg` has the stack now (300 characters). New `more`: the event or timer it happened in, or "not in a callback of the page" (then it is not
+  ours); Safari or the app; how many scripts and frames in the page are not ours (`extension`, `other site`, `inline`, `frame`: counts, no names);
+  the last kind of input and how long before (no key, no text).
+- New kind `after`, once per page: how many frames the game drew in the 5 s after its first exception. 0 = it hung.
+- Addresses inside an extension lose their id. Still no name, account or address.
+- Test: `web/tools/script_error_test.mjs` (Chrome that calls itself an iPhone, real "Script error." from another origin). A real iPhone has not been tried.
+
+## ERR3: a crash of the game itself (2026-12-28, not released yet)
+
+A player's "error 134 after the first level in Evolution when I try to proceed, in several browsers". 134 = an exception in one of the game's threads
+(`web/src/host/game-worker.ts`); the page showed "The game stopped with an error (134)" and nothing was sent.
+
+- New kind `crash`: `msg` = the exception and the functions it went through, innermost first (`s4d2b80` = sub_004d2b80, ours by name); `more` = the last
+  5 lines the game said about itself (screen, track, car bought). Lines about saves and files are left out: they have the player's name in them.
+- An end with another code than 0 is sent too. `main.ts` onExit no longer stumbles over a stage that is gone.
+- Checked by breaking a local game on purpose: the report arrives, "Start again" is shown.
+- **Not reproduced.** Local, x8 speed, no trap: first tournament (both races, left by Space, Esc, the replay bar), 356 A Cup, the end of the Classic era
+  (events marked as done in memory, last race driven), prize car screen: race, decline, practice run; the Golden era's shop. With the storage refused,
+  with the online overlay, high and low graphics, mods off. Not tried: normal speed for a whole race, a race in the Golden era, a damaged car,
+  a lost race, a signed-in account, Firefox, Safari, the live build itself.
+- Fixed on the way: the race for an era's prize car (kind 10, its practice run 11) was "at race" for the overlay (`pu_online_race`), so "Join when
+  possible" could take a player out of a race that is offered only once. It is "at career" now, like the other evolution races.

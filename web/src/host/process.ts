@@ -14,6 +14,8 @@ export interface ProcessOptions {
   initialPages?: number;                 // wasm pages (64 KiB) of the shared memory at start
   onLog?: (s: string, fd: number, tid: number) => void;
   onExit?: (code: number) => void;
+  /** the game broke off in one of its threads (exit code 134 follows) */
+  onTrap?: (tid: number, msg: string, stack: string) => void;
   onRegister?: (kind: number, ptr: number, size: number) => void;
   /** the game closed a file of the save overlay it had written (a profile, registry.txt ...), path relative to /save */
   onSaved?: (path: string) => void;
@@ -84,7 +86,7 @@ export async function startProcess(o: ProcessOptions): Promise<GameProcess> {
   const onMsg = (e: MessageEvent<ToPage | { t: 'register'; kind: number; ptr: number; size: number }>) => {
     const m = e.data;
     if (m.t === 'log') o.onLog?.(m.s, m.fd, m.tid);
-    else if (m.t === 'trap') o.onLog?.(`TRAP in thread ${m.tid}: ${m.msg}\n${m.stack ?? ''}`, 2, m.tid);
+    else if (m.t === 'trap') { o.onLog?.(`TRAP in thread ${m.tid}: ${m.msg}\n${m.stack ?? ''}`, 2, m.tid); o.onTrap?.(m.tid, m.msg, m.stack ?? ''); }
     else if (m.t === 'pool') topUp();
     else if (m.t === 'exit') {
       o.onNote?.(`[pool] ${started} game workers started, at most ${mostBusy} threads at once`);

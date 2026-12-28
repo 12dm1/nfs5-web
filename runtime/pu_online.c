@@ -31,7 +31,7 @@ int pu_race_mode_row(int mode);                      /* pu_ext.c: the MODE combo
 
 #define COMMS      0x00628C70u
 #define WINDOWS    0x0069A05Cu        /* -> the frontend's windows: a vector */
-#define RACE_KIND  0x006573E8u        /* 3 = a network race, 4 = evolution, 5 = its practice run, 9 .. 11 = Factory Driver */
+#define RACE_KIND  0x006573E8u        /* 3 = a network race, 4 = evolution, 5 = its practice run, 6 .. 8 = test drives, 9 = Factory Driver, 10 = evolution's prize car race, 11 = its practice run (004D3420) */
 #define NET_MODE   0x00657408u
 #define PROFILE    0x00501270u        /* -> the profile's name */
 #define CREATEGAME 0x00509A00u
@@ -380,9 +380,10 @@ void pu_online_race(CPU *c){
     if (!pu_pad_mode()){ since = 0; at("other", "loading"); return; }
     if (since == 0) since = now_s();
     if (now_s() - since < 1.0) return;
-    /* evolution (user 2026-12-27): only its race is left alone, its menus are menus (a half-done tournament stays in the profile);
-     * Factory Driver (9 .. 11) is a race like the others */
-    const uint32_t kind = MR32(RACE_KIND); const int net = kind == 3u, evolution = kind == 4u || kind == 5u;
+    /* evolution (user 2026-12-27): only its race is left alone, its menus are menus (a half-done tournament stays in the profile).
+     * The race for an era's prize car (10) is offered only once.
+     * Factory Driver (9) is a race like the others */
+    const uint32_t kind = MR32(RACE_KIND); const int net = kind == 3u, evolution = kind == 4u || kind == 5u || kind == 10u || kind == 11u;
     at(net ? "net" : evolution ? "career" : "race", "");
     g_quit = 0;
     lines(c, net || evolution ? 2 : 1);
