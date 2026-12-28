@@ -1,7 +1,8 @@
 /* LM1: the endurance race (docs/tasks/LM1-le-mans-endurance.md).
  *
- * "24 hours of Le Mans" cut to 3, 10, 24 or 60 minutes of race time (the laps row of the track screen shows them in the
- * "24 hours" mode, runtime/nettest.c duration_tick: laps 1..4; 10 by default, LM_MINUTES overrides): a race of the
+ * "24 hours of Le Mans" cut to 10 minutes of race time (user 2026-12-28; the laps row of the track screen shows it in the
+ * "24 hours" mode, runtime/nettest.c duration_tick: laps 2; 1, 3 and 4 are the 3, 24 and 60 minutes of a room made by a page
+ * from before that; LM_MINUTES overrides). Players read "10 min race (day-night cycle)". A race of the
  * "24 hours" mode (LM2: the Single Player
  * entry, runtime/ext/pur_hot_pursuit_menu.cpp pur_menu_endurance; online the race mode 4 of the MODE row) has no lap
  * target (99 laps; the lap times past the 8 the car holds are not kept, see lm_lap_slot); when the time is up every car still running finishes on the same tick, so the
@@ -58,7 +59,7 @@ static int g_cfg = -1;
 static char g_tracks[256] = "";
 static double g_minutes = 10.0, g_start_hour = 16.0;
 static double g_env_minutes;      /* LM_MINUTES, 0 = the race time picked in the menu */
-static const double k_race_minutes[4] = { 3.0, 10.0, 24.0, 60.0 };   /* laps 1..4 (strings 30107..30110) */
+static const double k_race_minutes[4] = { 3.0, 10.0, 24.0, 60.0 };   /* laps 1..4 (strings 30107..30110); the menus give 2 */
 static double g_dawn_at = 0.82;     /* the dawn's share of the race (hours_since_start) */
 
 static uint32_t g_last_tick;      /* a smaller tick = a new race */
@@ -586,7 +587,7 @@ void lm_hud(void){
     snprintf(l2, sizeof l2, "%d:%02d", ls / 60, ls % 60);
     const double h = lm_time_of_day();
     const int hh = (int)h, mm = (int)((h - hh) * 60.0);
-    snprintf(r1, sizeof r1, "24 HOURS");
+    snprintf(r1, sizeof r1, "CLOCK");
     snprintf(r2, sizeof r2, "%02d:%02d", hh, mm);
     /* bottom centre, between the map and the gauges (the top centre is the mirror's) */
     const float W = (float)(int32_t)MR32(HUD_W), H = (float)(int32_t)MR32(HUD_H), w = 150.0f, bh = 35.0f, pad = 6.0f;

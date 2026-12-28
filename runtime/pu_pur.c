@@ -410,14 +410,15 @@ void sub_004fbc10(CPU *restrict c){
     if (!enter(c) || !pur_menu_on()) return;
     const uint32_t _esp0 = g_esp; g_esp = c->esp; pur_menu_track_lists(); g_esp = _esp0; g_pc = c;
 }
-/* 004E06D0 (runtime/pu_ext.c): the menu's strings 30101..30111 (Hot Pursuit, LM2 24 hours), a guest copy each; while the
+/* 004E06D0 (runtime/pu_ext.c): the menu's strings 30101..30112 (Hot Pursuit, LM2 24 hours), a guest copy each; while the
  * laps row is the 24 hours race time (runtime/nettest.c duration_tick) its label, 13508 (location.lay) and 22804
- * (locationMP.lay), is 30111 "race time" */
+ * (locationMP.lay), is 30111 "race time" and its help, 1276 "Specify number of laps.", is 30112 */
 int pur_menu_duration_on(void);
 uint32_t pur_string(CPU *c, uint32_t id){
     if ((id == 13508u || id == 22804u) && pur_menu_duration_on()) id = 30111u;
-    if (id < 30101u || id > 30111u || !enter(c) || !pur_menu_on()) return 0;
-    static uint32_t copy[11];
+    if (id == 1276u && pur_menu_duration_on()) id = 30112u;
+    if (id < 30101u || id > 30112u || !enter(c) || !pur_menu_on()) return 0;
+    static uint32_t copy[12];
     const char *s = pur_menu_string(id);
     if (!s) return 0;
     if (!copy[id - 30101u]){

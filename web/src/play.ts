@@ -361,7 +361,7 @@ void refresh();
   // NOW2 (user 2026-12-28): over "open rooms" and "online races in progress", with a mouse, a finger or the keyboard: which rooms, who is in them,
   // the track and the mode
   type Room = { racing: boolean; mode: string; n: number; bots: number; priv?: boolean; players?: string[]; track?: string | null; night?: boolean; back?: boolean };
-  const MODES: Record<string, string> = { quick: 'Race', 'quick+bots': 'Race with bots', career: 'Career', pursuit: 'Hot Pursuit', '24h': '24 hours' };
+  const MODES: Record<string, string> = { quick: 'Race', 'quick+bots': 'Race with bots', career: 'Career', pursuit: 'Hot Pursuit', '24h': '10 min race (day-night cycle)' };
   const lists = ['now-open', 'now-race'].map(id => {
     const w = $(id).parentElement!, box = el('div', { class: 'rooms', role: 'tooltip', id: `${id}-list` });
     let rooms: Room[] = [];

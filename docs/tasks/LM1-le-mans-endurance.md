@@ -26,7 +26,7 @@ tracks only; Landstrasse back to a day track.
   update stores the lap time at car +B28 + 4 x lap unchecked (8 slots, then +B48 = the race position): past lap 8 the
   dword is kept (`lm_lap_slot`, restored in `pu_pur.c sub_00416310`; until 2026-12-15 only on the stock way, but every
   race goes through `pur_fx_lap` since the pursuit module is in, so the guard never ran). The lap panel (00432B60) leaves out the total
-  (its text from 00432F7E, an `_itoa` of 006573F0): "lap 3", not "3/99". The tray's label is "24 HOURS".
+  (its text from 00432F7E, an `_itoa` of 006573F0): "lap 3", not "3/99". The tray's label is "CLOCK" ("24 HOURS" until 2026-12-28).
 - **GT4 tracks' physics** (sand, the AI's straights in `hs_ai.cpp`) follow the track in every race: `LM_GT4_TRACKS`,
   default `lemans,nurburg`. `LM_TRACKS` (pu_lemans.c) is now a test aid only: races on those tracks are endurance races.
 - Fixed on the way: the time-up's "network race?" read 00657408 (ON1 made it the race mode) instead of COMM_MODE 00657404;
@@ -136,6 +136,12 @@ tracks only; Landstrasse back to a day track.
   in 10 minutes take a very fast human. The lap slots past 8: tested with `LM_LAPSKIP=7` (every car starts on lap 7) on
   Monte Carlo 3, 5.5 minutes: laps 8 -> 9 -> 10 counted, best laps tracked (85.34 ... 125.12 s), the results shown, no
   crash.
+- **Always 10 minutes, a new name (user 2026-12-28):** few people played it online (22 of 351 races in a week; alone nobody
+  stayed 10 minutes) and "24 hours" sounded like a day. Players read "10 min race (day-night cycle)" (button "10 min race...",
+  online MODE "10 min day-night race" and in the games list "10 min day-night", both are
+  narrow; the time of day row "day-night"; the tray "CLOCK"); code, logs and `/status` keep "24 hours" / `24h`. The race time
+  row shows "10 minutes" alone and stays row 1 (laps 2), so pages from before race the same 10 minutes in a new room; a room of
+  an old page with another time still works. Below: how it was until then (`LM_DURROW` is gone).
 - **Race time (user 2026-12-18):** 3, 10, 24 or 60 minutes, 10 by default, in place of the laps row of the track screen
   (single player location.lay, online locationMP.lay), in the "24 hours" mode only. `Track1.Laps` is a list accessor of
   string ids (vt 005B518C: +14 rows, +18 the row, +24/+28 the rows' string ids, the text through 004E06D0; built by
@@ -194,7 +200,6 @@ tracks only; Landstrasse back to a day track.
 | `LM_TRACKS` | none | tests: every race on these tracks (directory names, comma list) is an endurance race |
 | `LM_GT4_TRACKS` | `lemans,nurburg` | the GT4 tracks: sand and the AI's straights (`hs_ai.cpp`), in every race on them |
 | `LM_MINUTES` | menu | race length for every endurance race, over the race time picked (fractions for tests) |
-| `LM_DURROW` | 1 | tests: the race time row picked at first (0..3 = 3 / 10 / 24 / 60 minutes) |
 | `LM_START_HOUR` | 16 | the hour at the green light |
 | `LM_MIST` | 0.002 | the morning mist's extra fog density at its thickest (1/m), GT4 tracks; `0` = off |
 | `LM_DAWN_AT` | 0.82 | the dawn's share of the race; `0` = the clock runs evenly |

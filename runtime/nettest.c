@@ -368,39 +368,37 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
 /* LM2: the online "24 hours" mode (MODE row 4, 00657408) races only the converted and GT4 tracks: on the creator's create
  * screen the track lists follow the MODE combo (runtime/ext/pur_hot_pursuit_menu.cpp), elsewhere they are whole again */
 int pur_menu_online24_want(int on, int net), pur_menu_online24(int on, int net), pur_menu_duration_on(void);
-/* LM2: the 24 hours race time in the laps row (user 2026-12-18: 3, 10, 24 or 60 minutes, 10 by default, in place of the
- * laps). Track1.Laps is a list of string ids (vt 005B518C: +14 rows, +18 the row, +24/+28 the rows' string ids, the text
- * through 004E06D0); while the mode is on (single player "24 hours", the creator's online MODE "24 hours") it shows the
- * strings 30107..30110 (runtime/ext/pur_hot_pursuit_menu.cpp) and its row is the race's laps as any laps row (004FC0B0:
- * row + 1), so it goes to the joiners as the laps do; runtime/pu_lemans.c lm_race_on turns laps 1..4 into the minutes.
- * The player's own laps come back when the mode ends; the race time picked stays for the next time. */
+/* LM2: the 24 hours race time in the laps row: always 10 minutes (user 2026-12-28; 3, 10, 24 or 60 to pick before that).
+ * Track1.Laps is a list of string ids (vt 005B518C: +14 rows, +18 the row, +24/+28 the rows' string ids, the text through
+ * 004E06D0); while the mode is on (single player "24 hours", the creator's online MODE "24 hours") it shows the string 30108
+ * alone (runtime/ext/pur_hot_pursuit_menu.cpp). Its row stays 1, laps 2 (004FC0B0: row + 1): what 10 minutes were among the
+ * four, so a page from before races 10 minutes in a new room too; runtime/pu_lemans.c lm_race_on makes minutes of the laps.
+ * The player's own laps come back when the mode ends. */
 #define VT_LAPLIST 0x005B518Cu
-static uint32_t g_dur_tab;                 /* guest: the four string ids, 0 */
-static int g_dur_row = 1;                  /* 10 minutes */
+#define DUR_ROW 1
+static uint32_t g_dur_tab;                 /* guest: the string id for rows 0 and 1, 0 */
 static uint32_t g_laps_tab, g_laps_tab2, g_laps_n;
 static int g_laps_row = -1;                /* the player's laps row while the race time is shown, -1 none */
 static void duration_tick(CPU *c){
     const int want = pur_menu_duration_on();
-    static int cfg;   /* LM_DURROW=0..3: tests, the race time row picked at first (default 1, 10 minutes) */
-    if (!cfg){ cfg = 1; const char *e = getenv("LM_DURROW"); if (e && *e >= '0' && *e <= '3') g_dur_row = *e - '0'; }
     if (!want && g_laps_row < 0) return;
     const uint32_t l = accessor(c, "Track1.Laps", RTTI_LOCAL);
     if (!l || MR32(l) != VT_LAPLIST) return;
-    if (!g_dur_tab){ g_dur_tab = gheap_alloc(1, 20, 1); for (uint32_t i = 0; i < 4; i++) MR32(g_dur_tab + 4u * i) = 30107u + i; }
+    if (!g_dur_tab){ g_dur_tab = gheap_alloc(1, 12, 1); MR32(g_dur_tab) = MR32(g_dur_tab + 4u) = 30108u; }
     const int ours = MR32(l + 0x24u) == g_dur_tab;
     const int row = (int)thiscall(c, l, vfn(l, 0x28), 0, NULL);
-    if (ours && row >= 0 && row < 4) g_dur_row = row;
-    if (want && !ours){
+    if (want && (!ours || row != DUR_ROW)){
         if (g_laps_row < 0){ g_laps_tab = MR32(l + 0x24u); g_laps_tab2 = MR32(l + 0x28u); g_laps_n = MR32(l + 0x14u);
                              g_laps_row = row >= 0 ? row : 0; }
         MR32(l + 0x24u) = MR32(l + 0x28u) = g_dur_tab;
-        MR32(l + 0x14u) = 4u;
-        set_index(c, l, g_dur_row);
-        fprintf(stderr, "[lm] LM2: the laps row is the race time: row %d (the player's laps row %d kept)\n", g_dur_row, g_laps_row);
+        MR32(l + 0x14u) = 2u;
+        set_index(c, l, DUR_ROW);
+        MR32(l + 0x14u) = 1u;              /* one row to see */
+        if (!ours) fprintf(stderr, "[lm] LM2: the laps row is the race time, 10 minutes (the player's laps row %d kept)\n", g_laps_row);
     } else if (!want){
         if (ours){ MR32(l + 0x24u) = g_laps_tab; MR32(l + 0x28u) = g_laps_tab2; MR32(l + 0x14u) = g_laps_n; }
         set_index(c, l, g_laps_row);
-        fprintf(stderr, "[lm] LM2: the laps row is the laps again: row %d (race time row %d kept)\n", g_laps_row, g_dur_row);
+        fprintf(stderr, "[lm] LM2: the laps row is the laps again: row %d\n", g_laps_row);
         g_laps_row = -1;
     }
 }

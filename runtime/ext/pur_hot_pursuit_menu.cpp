@@ -5,7 +5,7 @@
 // 30101..30106 from the 004E06D0 override in runtime/pu_ext.c. The test drive of the PC (hp_menu_test) is not ported.
 // LM2 (web only, docs/tasks/LM1-le-mans-endurance.md): "24 hours..." next to it, SETTYPEENDURANCE = the Quick Race setup as
 // the player left it, on the converted and GT4 tracks only (name id >= 0x2000); runtime/pu_lemans.c runs the race as the
-// endurance with day and night while it is selected (pur_menu_endurance). Its race time (3, 10, 24 or 60 minutes, strings
+// endurance with day and night while it is selected (pur_menu_endurance). Players see it as "10 min race (day-night cycle)" (user 2026-12-28). Its race time (10 minutes, strings
 // 30107..30110) takes the laps row's place on the track screen: runtime/nettest.c duration_tick.
 #include "pur_compat.h"
 #include "hot_pursuit_menu.h"
@@ -22,19 +22,20 @@ const char kHpCommand[] = "SETTYPEHOTPURSUIT";
 const char kQrCommand[] = "SETTYPEQUICKRACE";
 const char kEnduCommand[] = "SETTYPEENDURANCE";
 const uint32_t kIdFirst = 30101;
-const int kTexts = 11;
+const int kTexts = 12;
 const char* const kText[kTexts] = {
     "hot pursuit...",                                        // 30101 Single Player button (as "quick race...")
     "Race against two rivals with the police on your tail",  // 30102 its help line
     "hot pursuit",                                           // 30103 setup screen header (as 15006 "quick race")
-    "24 hours...",                                           // 30104 LM2: Single Player button
-    "A 24-hour race through the night, in 3 to 60 minutes",  // 30105 its help line
-    "24 hours",                                              // 30106 setup screen header
-    "3 minutes",                                             // 30107 LM2: the race times, in the laps row
-    "10 minutes",                                            // 30108 (the default)
+    "10 min race...",                                        // 30104 LM2: Single Player button
+    "Full day-night cycle: the leader after 10 minutes wins", // 30105 its help line
+    "10 min race (day-night cycle)",                         // 30106 setup screen header
+    "3 minutes",                                             // 30107 LM2: the race time, in the laps row: 10 minutes for every new race
+    "10 minutes",                                            // 30108 (the others: a room made by a page from before that, runtime/pu_lobby.c)
     "24 minutes",                                            // 30109
     "1 hour",                                                // 30110
     "race time",                                             // 30111 the laps row's label (13508, 22804) meanwhile
+    "The race always lasts 10 minutes.",                     // 30112 its help line (1276)
 };
 const uint32_t kFirstNewName = 0x2000;   // name ids of the converted (NFS4) and GT4 tracks (runtime/pu_ext.c)
 

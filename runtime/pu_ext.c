@@ -63,8 +63,9 @@ static void names_load(void){
 #define RACE_MODE_ID    900001u
 #define RACE_MODES      5
 static const char *const k_race_modes[RACE_MODES] = { "Quick race", "Quick race + bots", "Career tournament", "Hot pursuit",
-                                                      "24 hours" };   /* 3: PUR-W, 4: LM2 (runtime/pu_lemans.c) */
-static uint32_t g_race_mode_text[RACE_MODES];
+                                                      "10 min day-night" };   /* 3: PUR-W, 4: LM2, "24 hours" in the code (runtime/pu_lemans.c); as long as the games list has room for */
+#define RACE_MODE_BOX   (RACE_MODE_ID + RACE_MODES)           /* mode 4 in the MODE box, which has room for a word more */
+static uint32_t g_race_mode_text[RACE_MODES + 1];
 static const uint8_t k_race_mode_row[] = { 0, 1, 3, 4 };      /* the combo's rows: the mode of each */
 #define RACE_MODE_NROWS ((uint32_t)sizeof k_race_mode_row)
 static int g_race_mode_rows;             /* the combo has our rows */
@@ -86,7 +87,7 @@ static void race_mode_value(CPU *restrict c){
 void pu_race_mode_rows(uint32_t acc){
     if (!acc) return;
     if (!g_race_mode_rows){ g_race_mode_rows = 1; void dispatch_patch(uint32_t, void (*)(CPU *)); dispatch_patch(RACE_MODE_VALUE, race_mode_value); }
-    for (uint32_t i = 0; i < RACE_MODE_NROWS; i++) MR32(RACE_MODE_ROWS + 4u * i) = RACE_MODE_ID + k_race_mode_row[i];
+    for (uint32_t i = 0; i < RACE_MODE_NROWS; i++) MR32(RACE_MODE_ROWS + 4u * i) = k_race_mode_row[i] == 4 ? RACE_MODE_BOX : RACE_MODE_ID + k_race_mode_row[i];
     MR32(RACE_MODE_ROWS + 4u * RACE_MODE_NROWS) = 0;
     MR32(acc + 0x24u) = MR32(acc + 0x28u) = RACE_MODE_ROWS;
     MR32(acc + 0x14u) = RACE_MODE_NROWS;
@@ -101,6 +102,8 @@ void sub_004e06d0(CPU *restrict c){
             strcpy((char *)(g_mem + g_race_mode_text[i]), k_race_modes[i]);
         }
         MR32(RACE_MODE_TABLE + 4u * RACE_MODES) = 0;
+        static const char box[] = "10 min day-night race";
+        g_race_mode_text[RACE_MODES] = gheap_alloc(1, sizeof box, 1); memcpy(g_mem + g_race_mode_text[RACE_MODES], box, sizeof box);
     }
     uint32_t id = MR32(c->esp + 4);
     { void pu_daytime_name_log(CPU *c, uint32_t id); pu_daytime_name_log(c, id);
@@ -120,10 +123,10 @@ void sub_004e06d0(CPU *restrict c){
       if (!t) t = pu_online_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
-    if (id >= RACE_MODE_ID && id < RACE_MODE_ID + RACE_MODES){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
+    if (id >= RACE_MODE_ID && id <= RACE_MODE_BOX){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }
     /* ON1: MULTIPLAYER is the Online button now (nettest.c online_auto); its title on the lobby and the help line */
     { static uint32_t t_online, t_help;
-      if (!t_online){ static const char a[] = "online", b[] = "Race other players online: quick races, with or without bots, hot pursuit and 24 hours";
+      if (!t_online){ static const char a[] = "online", b[] = "Race other players online: quick races, with or without bots, hot pursuit and a 10 min race";
           t_online = gheap_alloc(1, sizeof a, 1); memcpy(g_mem + t_online, a, sizeof a);
           t_help = gheap_alloc(1, sizeof b, 1); memcpy(g_mem + t_help, b, sizeof b); }
       if (id == 12403u || id == 16305u || id == 15404u){ c->eax = t_online; POP32(c->eip); return; }

@@ -8,7 +8,7 @@
  * "Knockout.TimeOfDay" (boxes: tools/daytime_layouts.py).
  *   day, night   every track; it starts with the track's own light (Monte Carlo: night), and each track remembers its own choice
  *   night        Zone Industrielle: night only
- *   24 hours     the "24 hours" mode: the clock runs
+ *   day-night    the "24 hours" mode: the clock runs
  * What a track remembers (a knockout's lines change nothing there) is a row of its own, "TimeOfDay.<folder>" (0 its own light,
  * 1 the other one): the game keeps every row in the player's profile by its name, so a new track changes nothing for the others.
  * Single player: the race setup (004ECF00 asks 004FC0B0 for the track) of a quick race, a hot pursuit, a quick knockout or a knockout
@@ -50,7 +50,7 @@ enum { K_DAY, K_NIGHT, K_FIXED, K_CLOCK, K_NONE };   /* the kinds of track: see 
 #define ID_HELP    30125u
 #define ID_SHORT   30126u             /* "time": the small box of the lobby */
 #define ID_CLOCK2  30127u             /* "24 h", for the small box */
-static const char *const k_text[7] = { "day", "night", "24 hours", "time of day", "Specify the time of day.", "time", "24 h" };
+static const char *const k_text[7] = { "day", "night", "day-night", "time of day", "Specify the time of day.", "time", "24 h" };
 static const double k_hour[T_ROWS] = { 12.0, 1.0 };
 
 #define SLOTS 7
@@ -223,7 +223,7 @@ static int make(CPU *c){
     if (!name[0]){
         for (int i = 0; i < SLOTS; i++){ char s[24]; snprintf(s, sizeof s, "Track%d.TimeOfDay", i + 1); name[i] = guest_text(s); }
         ko_name = guest_text("Knockout.TimeOfDay");
-        const uint32_t t = gheap_alloc(1, 4u * 7u, 1);          /* day, night, 0, 24 hours, 0, 24 h, 0 */
+        const uint32_t t = gheap_alloc(1, 4u * 7u, 1);          /* day, night, 0, day-night, 0, 24 h, 0 */
         MR32(t) = ID_ROW; MR32(t + 4u) = ID_ROW + 1u; MR32(t + 12u) = ID_CLOCK; MR32(t + 20u) = ID_CLOCK2;
         g_tab[0] = t; g_tab[1] = t + 4u; g_tab[2] = t + 12u;
     }
