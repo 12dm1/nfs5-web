@@ -24,7 +24,7 @@ dropped.
 2026-12-27 (UP1): a report also says where the game was: `stage` load, menu, loading or race, `track` in a race, `secs` since the page opened, `up` the pictures
 sent to the card in the last 8 s and the busiest second of them. Before that `stage` said "menu" in a race too.
 
-## ERR2: more than "Script error." (2026-12-28, not released yet)
+## ERR2: more than "Script error." (released 2026-12-28 10:48 UTC)
 
 Ten reports of 2026-12-27/28 from iPhones and an iPad (Safari 26 and 27) said only "Script error.": no file, no line. A browser hides an exception that way
 when the script is not of the page's own origin: an extension's, or one that the app around the page adds. All our scripts are our own.
@@ -38,7 +38,7 @@ when the script is not of the page's own origin: an extension's, or one that the
 - Addresses inside an extension lose their id. Still no name, account or address.
 - Test: `web/tools/script_error_test.mjs` (Chrome that calls itself an iPhone, real "Script error." from another origin). A real iPhone has not been tried.
 
-## ERR3: a crash of the game itself (2026-12-28, not released yet)
+## ERR3: a crash of the game itself (released 2026-12-28 10:48 UTC)
 
 A player's "error 134 after the first level in Evolution when I try to proceed, in several browsers". 134 = an exception in one of the game's threads
 (`web/src/host/game-worker.ts`); the page showed "The game stopped with an error (134)" and nothing was sent.
