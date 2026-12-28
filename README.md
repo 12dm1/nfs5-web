@@ -5,7 +5,7 @@
   <br>
   <sub>Chrome, Edge or Safari on a PC, Mac, Android phone, iPhone or iPad. No install; play as a guest or with an account.</sub>
   <br>
-  <a href="https://discord.gg/rbsb89dSV8"><b>Join us on Discord</b></a>
+  <a href="https://discord.gg/rbsb89dSV8"><b>Join the Discord</b></a>
 </p>
 
 <p align="center">
