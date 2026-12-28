@@ -67,3 +67,16 @@ The first two `crash` reports came 7 and 20 minutes after ERR3 went live (Window
 - Fix (`runtime/pu_ext.c` OPP2): the 14 cars end with the game's own 7 (`sub_004f4ec0`, the accessor's destructor) and are built again with the next ones.
 - Checked: the kept addresses put on the next menu's data: the released build breaks off with the players' own stack, twice of two; the fixed one goes on, three of three.
 - Released 2026-12-28 12:05 UTC (wasm 86d2e216b928); seven reports of it from 10:55 to 12:00. A page opened before the release still has the bug.
+
+## ERR5: the crash between the garage and the used cars (2026-12-28)
+
+One `crash` report at 13:29 UTC (Windows, Edge, nvidia, 20 minutes in the game): `memory access out of bounds < pu_fe_capture < pu_hook < guest_hook < sub_004d2f30`.
+
+- `pu_fe_capture` (FE1, `runtime/pu_cube.c`: the menu's reflections) notes the scene objects a menu frame draws between 004D2FEA and 004D3091 and films one face there.
+  The used cars' screen draws its own car (`ID_Used3DCar`, 004C0A90) after 004D3091, so that car waited for the next frame.
+- Left for the garage, the screen and its car are deleted; when the garage's own car was not drawn in the first frame yet, the deleted one was read. What lay there
+  by then decided: mostly the old numbers (nothing seen), sometimes others (pose 00000021 seen twice), an address outside the memory ends the game.
+- In 1950 there are no used cars, so a new career does not show it.
+- Fix: `pu_fe_begin_view` forgets what was drawn since the last view.
+- Checked with measurements (year 1962, one car sold so that the market has cars, back and forth): before 10 visits, at least 6 reads of a deleted car; after 13
+  visits, none. The crash itself did not come in the local copy (25 visits).

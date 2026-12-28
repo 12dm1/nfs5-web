@@ -138,7 +138,9 @@ void sub_004d15e0(CPU *restrict c){
     }
     sub_004d15e0_orig(c);
 }
-void pu_fe_begin_view(CPU *c){ g_fe_view = MR32(c->esp); }
+/* What the screen draws after 004D3091 (the used cars' own car, 004C0A90) must not wait for the next frame: the screen may be gone by then and
+ * its car with it (2026-12-28, a player's crash between the garage and the used cars). */
+void pu_fe_begin_view(CPU *c){ g_fe_view = MR32(c->esp); g_fe_nrooms = 0; g_fe_car = 0; }
 void pu_fe_capture(CPU *c){
     static int on = -1, face;
     static uint32_t buf, last_room;
