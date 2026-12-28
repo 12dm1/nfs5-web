@@ -39,3 +39,5 @@ User: tell the players in the lobby that there is an update. `deploy/say.sh <hos
 chat of every room that is not racing. Only from the server itself: nginx passes nothing but `/lan` and `/lan-status`, and a request with a proxy's
 headers is refused. A release needs no empty lobby since: it waits until no race runs, a planned restart keeps the rooms, then the line goes out. The
 menus have the bar "A new version of the game is out" besides (`update.ts`).
+
+Released 2026-12-28 12:47 UTC between two races, with four players in a room: all four kept their places, the line reached them (wasm 41b8d8becab9).
