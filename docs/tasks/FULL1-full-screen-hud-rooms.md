@@ -32,3 +32,10 @@ longer the draw distance, the HUD size in Mods, and on the main page who is in t
 `web/tools/play_test.mjs` (the main page: mouse, finger on 360 px, keyboard, no rooms, the HUD choice), `web/tools/full_test.mjs` (the line, F11 and
 the three HUD sizes in a race). A real online race of two: the list said Landstrasse, the game had loaded `germany`.
 Not checked: a Mac's keys.
+
+## SAY1: a line of the server in the rooms' chat (2026-12-28)
+
+User: tell the players in the lobby that there is an update. `deploy/say.sh <host> "<text>"` -> `standalone.mjs` `POST /say` -> `netgather.mjs` `say`: the
+chat of every room that is not racing. Only from the server itself: nginx passes nothing but `/lan` and `/lan-status`, and a request with a proxy's
+headers is refused. A release needs no empty lobby since: it waits until no race runs, a planned restart keeps the rooms, then the line goes out. The
+menus have the bar "A new version of the game is out" besides (`update.ts`).

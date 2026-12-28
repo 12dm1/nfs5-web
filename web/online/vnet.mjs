@@ -391,6 +391,6 @@ export function createOnline({ dataDir, carsJson, udpPort = 0, logDir, verbose =
     }
   } catch (e) { log(`the state of the server before is not usable: ${e.message}`); }
   log(`online service up, log ${logFile}`);
-  return { upgrade, save, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status(), now: match.numbers() }), setLastRace: t => ng.setLastRace(t), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
+  return { upgrade, save, netgather: ng, status: () => ({ tabs: tabs.size, ...ng.status(), now: match.numbers() }), setLastRace: t => ng.setLastRace(t), say: text => ng.say(text), tabs, close() { clearInterval(timer); clearInterval(sweep); if (udp) udp.close(); }, log };
 }
 export { ipText, ipNum };

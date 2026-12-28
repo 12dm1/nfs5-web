@@ -57,6 +57,19 @@ http.createServer((req, res) => {
     res.end(JSON.stringify(s));
     return;
   }
+  // SAY1: a line of the operator in the rooms' chat (deploy/say.sh): only from this machine itself, never through nginx (it has no way here, and
+  // what comes through it carries X-Real-IP)
+  if (p === '/say' && req.method === 'POST') {
+    const own = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-real-ip'] && !req.headers['x-forwarded-for'];
+    let b = '';
+    req.on('data', d => { if (b.length <= 200) b += d; });
+    req.on('end', () => {
+      const text = b.trim(), ok = own && /^[\x20-\x7e]{1,120}$/.test(text), n = ok ? online.say(text) : 0;
+      if (ok) console.log(`[online] say to ${n}: ${text}`);
+      res.writeHead(own ? ok ? 200 : 400 : 403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ told: n }));
+    });
+    return;
+  }
   res.writeHead(404); res.end();
 }).on('upgrade', (req, socket) => {
   socket.on('error', () => socket.destroy());

@@ -787,6 +787,15 @@ test('a planned restart: a line of somebody who has left does not cost the state
   same(d.clients.size, 2, 'players'); same(d.games.size, 1, 'rooms'); check(d.chatHistory.some(x => x.text === 'hello' && !x.from), 'the line of the one who left');
 });
 
+test('say: the operator\'s line goes to the rooms that are not racing', w => {
+  const a = w.client('Host', w.page('Host', { where: 'room' })), g = a.create(PVE, RACER), b = w.client('Max', w.page('Max')); b.enter(g);
+  const c = w.client('Racer', w.page('Racer', { where: 'room' })), r = c.create(PVE, RACER); w.client('Lobby', w.page('Lobby'));
+  const lines = x => x.chat.filter(t => t.includes('[server] The game')).length;
+  r.racing = true; same(w.ng.say('The game has been updated.'), 2, 'told');
+  same([a, b, c].map(lines).join(), '1,1,0', 'lines');
+  r.racing = false; same(w.ng.say('The game has been updated.'), 3, 'told after the race');
+});
+
 test('overlay: a restart keeps what a room is', w => {
   const host = w.page('Host', { where: 'room' }), h = w.client('Host', host), g = h.create(PVE, RACER);
   w.ng.control(h.obj(), 'private 1'); const v = structuredClone(g.m); same(v.priv, true, 'private'); same(v.code.length, 2, 'code');

@@ -1029,6 +1029,13 @@ function gameChat(g, text) {
 }
 // Chat commands in a game's chat (the line itself is not shown to the others): the tournament without a menu of its own.
 function chatTo(g, m, text) { sendReliable(m, serverLine(g, m, text)); }
+// SAY1: the operator's line (standalone.mjs POST /say) in the chat of every room that is not racing; how many players it goes to. In the menus
+// and the lobby the page's own bar tells of a new version (web/src/update.ts)
+function say(text) {
+  let n = 0;
+  for (const g of games.values()) if (!g.racing && humans(g).length) { gameChat(g, text); n += humans(g).length; }
+  return n;
+}
 // ... and to a player in the lobby: the browser shows it in the game's message window (runtime/pu_lobby.c), a PC in the chat
 function lobbyLine(c, text) {
   if (!c.inLobby || c.game) return;
@@ -1481,7 +1488,7 @@ function status() {
 }
 return { datagram: (key, rinfo, msg) => whole(() => guarded(`a datagram of ${key}`, () => datagram(key, rinfo, msg))), tick: () => whole(tick),
          drop: key => whole(() => guarded(`the end of ${key}`, () => drop(key))), clients, games, dump: () => { flushAll(); return dump(); }, load, resumed: c => whole(() => guarded('a player who is back', () => resumed(c))),
-         control: (c, text) => whole(() => guarded(`a control line of ${c.account}`, () => control(c, text))), events: EVENTS, status, setLastRace,
+         control: (c, text) => whole(() => guarded(`a control line of ${c.account}`, () => control(c, text))), events: EVENTS, status, setLastRace, say: text => whole(() => guarded("the operator's line", () => say(text))) || 0,
          whole, humans, readyOf, gameChat, chatTo, broadcastGame,
          faults: () => faults };
 }
