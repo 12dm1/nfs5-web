@@ -142,6 +142,7 @@ tracks only; Landstrasse back to a day track.
   narrow; the time of day row "day-night"; the tray "CLOCK"); code, logs and `/status` keep "24 hours" / `24h`. The race time
   row shows "10 minutes" alone and stays row 1 (laps 2), so pages from before race the same 10 minutes in a new room; a room of
   an old page with another time still works. Below: how it was until then (`LM_DURROW` is gone).
+  Released 2026-12-28 15:53 UTC (wasm d6d1db53490c, page 202612281533); the online server was not touched.
 - **Race time (user 2026-12-18):** 3, 10, 24 or 60 minutes, 10 by default, in place of the laps row of the track screen
   (single player location.lay, online locationMP.lay), in the "24 hours" mode only. `Track1.Laps` is a list accessor of
   string ids (vt 005B518C: +14 rows, +18 the row, +24/+28 the rows' string ids, the text through 004E06D0; built by
