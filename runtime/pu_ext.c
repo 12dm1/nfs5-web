@@ -744,28 +744,39 @@ static int opp_run(CPU *c, uint32_t self, int mode){
  * its fields at +33C4h/+33C8h), so the cars past them live in two shadow accessors: a block of the accessor's size with a
  * copy of its header (vtable, mode) and fields, and 7 opponent cars built by their constructor 004EE5C0.  Generate runs
  * on the real accessor, then on each shadow (every mode, OS1's included, fills them its own way, and the cars register
- * in the game's car list 0069188C under their own addresses); the slot getter 004F5850 hands out slot 7+ from them. ---- */
+ * in the game's car list 0069188C under their own addresses); the slot getter 004F5850 hands out slot 7+ from them.
+ * OPP2 (2026-12-28, players' "error 134" after a race): the two part lists of a car (+758, +75C) are in the frontend's own memory
+ * (pool "FEMemory", 004E0760), which goes when the frontend ends, at every race.  The 14 cars were built once and kept, so after a
+ * race Generate read lists that were anybody's memory by then: it froze and broke off, or freed and wrote over what was not its own.
+ * They now end with the real accessor (its destructor 004F4EC0) and are built again with the next one. ---- */
 #define OPP_SLOTS 7u
 #define OPP_SIZE 0x33CCu
 #define OPP_SHADOWS 2
 static uint32_t g_opp_shadow[OPP_SHADOWS], g_opp_owner;
-static int g_opp_nested;
+static int g_opp_nested, g_opp_built[OPP_SHADOWS];
+static void opp_cars(CPU *c, int k, uint32_t fn){      /* 004EE5C0 builds, 004EE450 ends each car of a shadow */
+    for (uint32_t i = 0; i < OPP_SLOTS; i++) guest_call(c, fn, g_opp_shadow[k] + 0x24 + i * 0x760, NULL, 0);
+}
 static void opp_shadows(CPU *c, uint32_t real){
     if (g_opp_nested) return;
     g_opp_nested = 1; g_opp_owner = real;
     for (int k = 0; k < OPP_SHADOWS; k++){
-        if (!g_opp_shadow[k]){
-            const uint32_t s = gheap_alloc(1, OPP_SIZE, 1);
-            if (!s) break;
-            for (uint32_t i = 0; i < OPP_SLOTS; i++) guest_call(c, 0x004EE5C0u, s + 0x24 + i * 0x760, NULL, 0);
-            g_opp_shadow[k] = s;
-        }
+        if (!g_opp_shadow[k] && !(g_opp_shadow[k] = gheap_alloc(1, OPP_SIZE, 1))) break;
         const uint32_t s = g_opp_shadow[k];
+        if (!g_opp_built[k]){ opp_cars(c, k, 0x004EE5C0u); g_opp_built[k] = 1; }
         memcpy(g_mem + s, g_mem + real, 0x24);
         MR32(s + 0x33C4) = MR32(real + 0x33C4); MR32(s + 0x33C8) = MR32(real + 0x33C8);
         guest_call(c, 0x004F4FA0u, s, NULL, 0);
     }
     g_opp_nested = 0;
+}
+void sub_004f4ec0(CPU *restrict c){      /* the accessor's destructor, thiscall(delete it too): the frontend's memory is still there */
+    if (c->ecx == g_opp_owner){
+        const uint32_t self = c->ecx;
+        for (int k = 0; k < OPP_SHADOWS; k++) if (g_opp_built[k]){ opp_cars(c, k, 0x004EE450u); g_opp_built[k] = 0; }
+        g_opp_owner = 0; c->ecx = self;
+    }
+    sub_004f4ec0_orig(c);
 }
 void sub_004f5850(CPU *restrict c){      /* the opponent car of a slot, thiscall(slot) */
     const uint32_t self = c->ecx, i = MR32(c->esp + 4);
@@ -807,7 +818,9 @@ void sub_004e3160(CPU *restrict c){
     fprintf(stderr, "[cars2] %d drivers for difficulty %d (%d of it)\n", n, diff, pool);
 }
 void sub_004f4fa0(CPU *restrict c){      /* Generate, ecx = the accessor */
-    const uint32_t self = c->ecx;
+    const uint32_t self = c->ecx, from = MR32(c->esp);
+    if (from > 0x004F4E50u && from < 0x004F4EC0u && !g_opp_nested)      /* a new accessor (its constructor): should the last one not have been ended, its memory is gone all the same */
+        for (int k = 0; k < OPP_SHADOWS; k++) if (g_opp_built[k]){ g_opp_built[k] = 0; fprintf(stderr, "[cars2] the extra opponents of the last frontend were left behind\n"); }
     MR32(self + 0x14) = OPP_MODE_COUNT;
     const int menu = (int)MR32(self + 0x18);
     int game = menu - OPP_MODES_OURS;

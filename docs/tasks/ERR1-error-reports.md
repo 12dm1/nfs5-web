@@ -53,3 +53,16 @@ A player's "error 134 after the first level in Evolution when I try to proceed, 
   a lost race, a signed-in account, Firefox, Safari, the live build itself.
 - Fixed on the way: the race for an era's prize car (kind 10, its practice run 11) was "at race" for the overlay (`pu_online_race`), so "Join when
   possible" could take a player out of a race that is offered only once. It is "at career" now, like the other evolution races.
+
+## ERR4: error 134 found and fixed (2026-12-28)
+
+The first two `crash` reports came 7 and 20 minutes after ERR3 went live (Windows: Chrome + nvidia, Edge + amd), both with the same functions:
+`sub_0046dae0 < sub_004eeba0 < sub_004f4fa0 < opp_shadows < sub_004f4fa0 < sub_004f4e50 < sub_004f1ea0 ... < sub_004d3420`: the frontend starts again after a race.
+
+- `opp_shadows` (CARS2, 2026-11-23: opponents 8..15 in menu races) built 14 opponent cars once and kept them. Their part lists (car +758, +75C) are in the
+  frontend's own memory (pool "FEMemory", `004E0760`), which is given back when the frontend ends, at every race of any kind.
+- The next frontend read the old places. The memory comes back zeroed, so mostly the lists looked empty and nothing happened; where the pool lay a little
+  differently or somebody had the place by then, `004EEBA0` found an end below the beginning, moved memory for ~20 s ("no Present") and left the memory: 134.
+  Otherwise the lists were written into memory that was not theirs (what else that broke is not known).
+- Fix (`runtime/pu_ext.c` OPP2): the 14 cars end with the game's own 7 (`sub_004f4ec0`, the accessor's destructor) and are built again with the next ones.
+- Checked: the kept addresses put on the next menu's data: the released build breaks off with the players' own stack, twice of two; the fixed one goes on, three of three.
