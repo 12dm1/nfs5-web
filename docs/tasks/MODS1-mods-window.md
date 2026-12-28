@@ -14,6 +14,7 @@ picture and a player may want to turn off: the new headlights, the live reflecti
 | New headlights | `HEADLIGHTS=0` | `pu_paint.c` `pu_head_frame`: no beams, no lamps of the others; the original headlights instead (below). `main.ts` -> `renderer.ts` `BLOOM`: no glare around lamps (LAMP1's halo and streak), without its target and passes; `?bloom=` in the address still wins |
 | New car paint | `PAINT=0` | `runtime/web/r_web.c` `game_state`: the stock car shading |
 | Live reflections (needs New car paint) | `CUBE=0` | `r_web.c` `cube_off`: the paint keeps the game's own fixed reflection layer; no cube faces are drawn, which also saves frame time |
+| HUD size (a choice, FULL1) | Normal: nothing; Large `HUD_SCALE=0.85`; Extra large `HUD_SCALE=1` | `pu_ext.c` `hud_scale` |
 
 ## New headlights off: the original headlights (2026-12-25)
 

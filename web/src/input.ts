@@ -493,7 +493,9 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   const key = (e: KeyboardEvent, down: boolean) => {
     const k = K[e.code];
     if (!k) return;
-    // the browser's own keys stay with the browser
+    // the browser's own keys stay with the browser. F11, full screen (on a Mac Control + Command + F), was a switch of the race's draw distance: a
+    // press for full screen halved it (0044F220, off now in patches/exe_v35.txt too)
+    if (e.code === 'F11' || (e.code === 'KeyF' && e.ctrlKey && e.metaKey)) return;
     if (e.ctrlKey && (e.code === 'KeyR' || e.code === 'KeyW' || e.code === 'KeyT' || e.code === 'KeyN' || e.code === 'KeyL')) return;
     e.preventDefault();
     if (e.isTrusted) syncModifiers(e);

@@ -868,7 +868,7 @@ void sub_004f57a0(CPU *restrict c){
 #define HUD_VW 0x006C1F00u
 #define HUD_VH 0x006C1F04u
 #define HUD_REF_HEIGHT 480
-/* HUD_SCALE=<x>, no switch for it on the page yet: 0.67 as on the PC (dx11z.ini [hud] scale); 1 keeps the 640x480 proportions */
+/* HUD_SCALE=<x>, the "HUD size" of the Mods window (web/src/mods.ts): 0.67 as on the PC (dx11z.ini [hud] scale); 1 keeps the 640x480 proportions */
 static float hud_scale(void){
     static float x = 0.0f;
     if (x == 0.0f){ const char *e = getenv("HUD_SCALE"); x = e && *e ? (float)atof(e) : 0.67f; if (!(x >= 0.4f && x <= 1.25f)) x = 0.67f; }

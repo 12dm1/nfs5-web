@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOnline } from './online/vnet.mjs';
+import { cleanWho } from './online/match.mjs';
 import crypto from 'node:crypto';
 import { createCloud } from './cloud/cloud.mjs';
 import { createReports } from './cloud/reports.mjs';
@@ -101,6 +102,26 @@ async function onlineStatus() {
   onlineCache = { t: Date.now(), v };
   return v;
 }
+// NOW2: the rooms behind the two numbers, for the PLAY page: who, which track, which mode. The track comes as the id of its name: 300..315 are
+// the game's own, 20 on its CAPS, 40 and 60 on the short ones; the added tracks' are in the mod layer (nfs5ext.names, the same steps)
+const STOCK_TRACKS = ['Normandie', 'Schwarzwald', 'Corsica', "C\xf4te d'Azur", 'Pyr\xe9n\xe9es', 'Alps', 'Auvergne', 'Autobahn', 'Monte Carlo Circuit 1', 'Zone Industrielle',
+  'Normandie', 'Skid Pad', 'Monte Carlo Circuit 2', 'Monte Carlo Circuit 3', 'Monte Carlo Circuit 4', 'Monte Carlo Circuit 5'];
+let addedTracks = null;
+function trackName(id) {
+  if (typeof id !== 'number') return null;
+  if (id >= 300 && id < 380) return STOCK_TRACKS[(id - 300) % 20] ?? null;
+  if (!addedTracks) {
+    addedTracks = new Map();
+    try {
+      for (const l of fs.readFileSync(dataPath('FEData/Data/nfs5ext.names'), 'latin1').split('\n')) { const [n, name] = l.split('\t'); if (/^\d+$/.test(n) && name) addedTracks.set(+n, name.trim()); }
+    } catch { /* no added tracks */ }
+  }
+  for (const step of [0, 20, 40, 60]) if (addedTracks.has(id - step)) return addedTracks.get(id - step);
+  return null;
+}
+/** a private room says neither who is in it nor where it goes */
+const roomInfo = g => ({ racing: !!g.racing, mode: g.mode, n: g.players.length, bots: g.bots || 0,
+  ...(g.priv ? { priv: true } : { players: g.players.map(cleanWho), track: trackName(g.track), night: !!g.night, back: !!g.back }) });
 async function nowInfo() {
   const now = Date.now();
   for (const [k, t] of here) if (now - t > 150e3) here.delete(k);
@@ -109,6 +130,7 @@ async function nowInfo() {
   // ready, open: ON3, who has "Join when possible" on and the rooms one can get into (web/online/match.mjs numbers); racing: online races going on
   return { playing: here.size, online: o ? (o.players?.length ?? 0) : null, ready: o?.now?.ready ?? null, open: o?.now?.open ?? null,
            racing: o?.games ? o.games.filter(g => g.racing).length : null,
+           rooms: o?.games ? o.games.filter(g => g.racing || !g.priv && g.players.length < 8).slice(0, 20).map(roomInfo) : [],
            lastRace: o && o.lastRace ? Math.max(0, Math.round((now - o.lastRace) / 1000)) : null };
 }
 // EA's official add-on cars (928 GTS, 959, 911 GT2, 911 GT3: their files as the packages install them, with the 928

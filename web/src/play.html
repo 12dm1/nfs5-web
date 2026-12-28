@@ -88,8 +88,21 @@
   #now b { color: var(--yellow); font-weight: 800; font-size: 24px; }
   #now #now-last { font-size: inherit; }
   #now i { font-style: normal; }
-  #now span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
-  #now span.live::before { background: #4cd964; }
+  #now > span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #3a3a3c; margin-right: 6px; vertical-align: 1px; }
+  #now > span.live::before { background: #4cd964; }
+  /* NOW2: which rooms (play.ts) */
+  #now > span { position: relative; border-radius: 3px; }
+  #now > span.has { cursor: help; text-decoration: underline dotted #6b6967; text-underline-offset: 5px; }
+  #now > span.has:focus-visible { outline: 2px solid var(--yellow); outline-offset: 4px; }
+  #now .rooms { position: absolute; left: 50%; top: 100%; transform: translateX(calc(-50% + var(--dx, 0px))); z-index: 5; display: none; width: max-content; min-width: 200px; max-width: min(340px, calc(100vw - 24px));
+          max-height: 50vh; overflow: auto; box-sizing: border-box; margin-top: 0; border: 1px solid #3a3a3c; border-radius: 6px; background: #141416; box-shadow: 0 8px 24px rgba(0, 0, 0, .6); color: var(--dim);
+          font-size: 14px; line-height: 1.4; text-align: left; cursor: default; }
+  #now .rooms.on { display: block; }
+  #now .room { padding: 10px 14px; }
+  #now .room + .room { border-top: 1px solid #2a2a2d; }
+  #now .room strong { color: var(--fg); }
+  #now .room em { margin-left: 5px; color: var(--yellow); font-style: normal; }
+  #now .room p { margin: 2px 0 0; overflow-wrap: anywhere; }
   /* CLOUD1: the account line and the dialogs (play.ts) */
   #acct { color: var(--dim); font-size: 14px; min-height: 1.6em; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: center; }
   #acct b { color: var(--fg); }
@@ -152,6 +165,7 @@
   dialog label.sw input:checked::before { transform: translateX(20px); }
   dialog label.sw:has(input:disabled) { cursor: default; color: var(--dim); }
   dialog label.sw input:disabled { opacity: .4; cursor: default; }
+  dialog label.sw select { flex: none; width: auto; margin: 0; padding: 7px 10px; border: 1px solid #3a3a3c; border-radius: 6px; background: #1d1d20; color: var(--fg); font: 600 14px system-ui, sans-serif; cursor: pointer; }
   dialog .inline { display: flex; gap: 8px; align-items: flex-end; }
   dialog .inline input { flex: 1; }
 </style>

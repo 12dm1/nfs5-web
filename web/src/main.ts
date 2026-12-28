@@ -18,6 +18,7 @@ import { attachTouchBar } from './touchbar';
 import { startCloud, type CloudSync } from './cloud/sync';
 import { gfx, gfxChosen, gfxEnv, setGfxForTest } from './quality';
 import { modsEnv } from './mods';
+import { fullScreenHint } from './fullhint';
 import { RACE, watchRace, type RaceReport } from './gpu/perf';
 import { newVersion, raceState } from './update';
 import { checkBrowser, hintOf, osName, showHint } from './cannot';
@@ -80,6 +81,7 @@ const toast = (s: string, ms = 9000) => {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove('on'), ms);
 };
 const touchBar = attachTouchBar(canvas, toast);
+fullScreenHint();
 
 let pendingLog: string[] = [];
 const toServer = q.get('log') === '1';

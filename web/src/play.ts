@@ -3,7 +3,7 @@
 // "Play as guest", then "Create account" / "Sign in", which open the account form. Everything a server or a player typed is put on the page as
 // text (textContent), never as markup.
 import { api, ago, CloudError, deviceLabel, type Me } from './cloud/api';
-import { MODS, readMods, saveMods } from './mods';
+import { HUD_SIZES, MODS, readHud, readMods, saveMods } from './mods';
 import { downloadZip, filesOfZip, keepLocalBackup, localBackups, profilesIn, readLocal, readLocalBackup, restoreLocal, withGameLock } from './cloud/sync';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -89,6 +89,10 @@ play.addEventListener('click', async ev => {
     input.addEventListener('change', depend);
     list.append(el('label', { class: 'sw', for: `mod-${m.id}` }, el('span', {}, el('b', {}, m.name), el('small', { id: `mod-${m.id}-t` }, m.text)), input));
   }
+  const hud = el('select', { id: 'mod-hud', 'aria-describedby': 'mod-hud-t' });
+  for (const h of HUD_SIZES) hud.append(el('option', { value: h.id }, h.name));
+  list.append(el('label', { class: 'sw', for: 'mod-hud' }, el('span', {}, el('b', {}, 'HUD size'),
+    el('small', { id: 'mod-hud-t' }, 'The numbers in a race: speed, laps, times, the gaps to the other cars. Larger is easier to read on a small or distant screen.')), hud));
   /** a mod that shows nothing without another one waits, greyed, while that one is off (its own setting stays) */
   function depend() {
     for (const m of MODS) {
@@ -104,13 +108,14 @@ play.addEventListener('click', async ev => {
   open.addEventListener('click', () => {
     const on = readMods();
     for (const [id, s] of switches) s.checked = on[id];
+    hud.value = readHud().id;
     err.textContent = '';
     depend();
     dlg.showModal();
   });
   $('mods-form').addEventListener('submit', ev => {
     ev.preventDefault();
-    if (!saveMods(Object.fromEntries([...switches].map(([id, s]) => [id, s.checked])))) {
+    if (!saveMods(Object.fromEntries([...switches].map(([id, s]) => [id, s.checked])), hud.value)) {
       err.textContent = 'This browser keeps no settings for this page (a private window?).';
       return;
     }
@@ -148,7 +153,7 @@ play.addEventListener('click', async ev => {
       graphics: await graphics(),
       screen: `${screen.width} x ${screen.height}, scale ${Math.round(devicePixelRatio * 100) / 100}`,
       processor: `${n.hardwareConcurrency || '?'} threads${n.deviceMemory ? `, ${n.deviceMemory} GB or more memory` : ''}`,
-      mods: off.length ? `off: ${off.join(', ')}` : 'all on',
+      mods: (off.length ? `off: ${off.join(', ')}` : 'all on') + (readHud() === HUD_SIZES[0] ? '' : `, HUD size: ${readHud().name}`),
     };
     const list = { ...facts, 'game version': 'added by the server', ...(me?.user ? { account: me.user } : {}) };
     $('bug-facts').replaceChildren(...Object.entries(list).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
@@ -353,12 +358,50 @@ void refresh();
 {
   const ago = (s: number) => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago`
     : s < 172800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+  // NOW2 (user 2026-12-28): over "open rooms" and "online races in progress", with a mouse, a finger or the keyboard: which rooms, who is in them,
+  // the track and the mode
+  type Room = { racing: boolean; mode: string; n: number; bots: number; priv?: boolean; players?: string[]; track?: string | null; night?: boolean; back?: boolean };
+  const MODES: Record<string, string> = { quick: 'Race', 'quick+bots': 'Race with bots', career: 'Career', pursuit: 'Hot Pursuit', '24h': '24 hours' };
+  const lists = ['now-open', 'now-race'].map(id => {
+    const w = $(id).parentElement!, box = el('div', { class: 'rooms', role: 'tooltip', id: `${id}-list` });
+    let rooms: Room[] = [];
+    const open = (on: boolean) => {
+      box.classList.toggle('on', on && rooms.length > 0);
+      box.style.setProperty('--dx', '0px');
+      if (!box.classList.contains('on')) return;
+      const r = box.getBoundingClientRect(), dx = r.left < 12 ? 12 - r.left : r.right > document.documentElement.clientWidth - 12 ? document.documentElement.clientWidth - 12 - r.right : 0;
+      box.style.setProperty('--dx', `${Math.round(dx)}px`);
+    };
+    const isOpen = () => box.classList.contains('on');
+    w.append(box);
+    w.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { open(true); void show(); } });
+    w.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && document.activeElement !== w) open(false); });
+    w.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') { open(!isOpen()); void show(); } });
+    w.addEventListener('focus', () => { if (w.matches(':focus-visible')) { open(true); void show(); } });
+    w.addEventListener('blur', () => open(false));
+    addEventListener('keydown', e => { if (e.key === 'Escape') open(false); });
+    addEventListener('pointerdown', e => { if (!w.contains(e.target as Node)) open(false); });
+    const line = (r: Room) => {
+      const mode = MODES[r.mode] ?? 'Race', where = r.track ? `${r.track}${r.night ? ' (night)' : ''}${r.back ? ', reversed' : ''}` : '';
+      const who = r.priv ? plural(r.n, 'player') : (r.players ?? []).join(', ');
+      return el('div', { class: 'room' }, el('strong', {}, where || (r.priv ? 'Private room' : mode)), ...(where ? [' ', el('em', {}, mode)] : []),
+        el('p', {}, who + (r.bots ? ` + ${plural(r.bots, 'bot')}` : '')));
+    };
+    return (all: Room[]) => {
+      const was = isOpen();
+      rooms = all.filter(r => r.racing === (id === 'now-race'));
+      w.classList.toggle('has', rooms.length > 0);
+      if (rooms.length) { w.tabIndex = 0; w.setAttribute('aria-describedby', box.id); } else { w.removeAttribute('tabindex'); w.removeAttribute('aria-describedby'); }
+      box.replaceChildren(...rooms.map(line));
+      open(was || rooms.length > 0 && w.matches(':hover') && matchMedia('(hover: hover)').matches);
+    };
+  });
   const show = async () => {
     if (document.hidden) return;
     try {
       const r = await fetch('/now.json', { cache: 'no-store' });
       if (!r.ok) return;
-      const v = await r.json() as { playing: number; online: number | null; ready?: number | null; open?: number | null; racing?: number | null; lastRace: number | null };
+      const v = await r.json() as { playing: number; online: number | null; ready?: number | null; open?: number | null; racing?: number | null; rooms?: Room[]; lastRace: number | null };
       $('now-play').textContent = String(v.playing);
       $('now-play').parentElement!.classList.toggle('live', v.playing > 0);
       $('now-on').textContent = v.online === null ? '-' : String(v.online);
@@ -369,6 +412,7 @@ void refresh();
         $(id).textContent = String(n ?? 0); w.classList.toggle('live', (n ?? 0) > 0);
       }
       $('now-open-s').hidden = v.open === 1; $('now-race-s').hidden = v.racing === 1;        // 1 open room, 1 online race
+      for (const f of lists) f(v.rooms ?? []);
       $('now-on').parentElement!.hidden = typeof v.ready === 'number';           // an older online server: how many are signed in, in place of the two
       $('now-last-w').hidden = v.lastRace === null;
       if (v.lastRace !== null) $('now-last').textContent = ago(v.lastRace);

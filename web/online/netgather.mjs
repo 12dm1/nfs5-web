@@ -1462,10 +1462,17 @@ function setLastRace(t) { if (t > lastRaceAt) lastRaceAt = t; }
 // what a status page shows: who is online, the games and their tournaments
 /** for match.mjs */
 const readyOf = (g, c) => { const r = g.setup.get(`${SETUP_READY}:${c.gameSlot}`); return !!r && r.bytes.length >= 12 && r.bytes.readInt32LE(8) !== 0; };
+// NOW2: the room's race as its creator set it up (the frontend's records 0C TRACKLOCALEID0, 0D TRACKDIRECTION0): the id of the track's name
+// (web/server.mjs has the names), against its direction, at night
+const SETUP_TRACK_NAME = 0x0c, SETUP_TRACK_BACK = 0x0d;
+function raceOf(g) {
+  const n = id => { const r = g.setup.get(String(id)); return r && r.bytes.length >= 8 ? r.bytes.readInt32LE(4) : null; };
+  return { track: n(SETUP_TRACK_NAME), back: n(SETUP_TRACK_BACK) === 1, night: g.raceMode !== RACE_MODE_24H && n(SETUP_TIME_OF_DAY) === 1, priv: !!(g.m && g.m.priv) };
+}
 function status() {
   const players = [...clients.values()].filter(c => c.account).map(c => ({ name: c.persona || c.account, game: c.game ? c.game.id : null }));
   const list = [...games.values()].map(g => ({
-    id: g.id, mode: ['quick', 'quick+bots', 'career', 'pursuit', '24h'][g.raceMode] || 'quick', racing: !!g.racing,
+    id: g.id, mode: ['quick', 'quick+bots', 'career', 'pursuit', '24h'][g.raceMode] || 'quick', racing: !!g.racing, ...raceOf(g),
     players: humans(g).map(m => m.persona || m.account), bots: g.members.filter(isBot).length,
     tournament: g.tournament ? { title: g.tournament.def.title, race: g.tournament.race, of: g.tournament.def.races.length,
                                  table: g.tournament.race ? g.tournament.table() : [] } : null,

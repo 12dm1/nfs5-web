@@ -222,3 +222,6 @@
 # or font. A picture takes ++number, a text number++, so the first text after a picture has the picture's own number and the addresses
 # decide; the field is drawn from the last digit on and its background came out on top of that digit. A text takes ++number as well
 004DA441  8944243040    4089442430        #   004DA350: mov [esp+30h], eax ; inc eax -> inc eax ; mov [esp+30h], eax
+# FULL1 (user 2026-12-28): F11 is the browser's full screen. In a race it stepped the "View Distance" option (0.5, 0.67, 0.83, 1 of the
+# distance) for that race, from the longest straight to the shortest; the option itself stays in the menus
+0044F220  A1    C3        #   the step: mov eax, [00657D70] -> ret
