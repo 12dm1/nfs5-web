@@ -42,6 +42,12 @@
   #note.warn { color: var(--yellow); }
   #src { color: var(--dim); font-size: 13px; text-decoration: none; border-bottom: 1px solid #3a3a3c; }
   #src:hover, #src:focus-visible { color: var(--yellow); border-color: var(--yellow); outline: none; }
+  /* in Discord's own colours; the logo is from Simple Icons */
+  #discord { display: inline-flex; align-items: center; gap: 10px; border-radius: 8px; background: #5865f2; color: #fff; font: 700 15px system-ui, sans-serif;
+          padding: 11px 18px; text-decoration: none; transition: background .12s; }
+  #discord:hover, #discord:focus-visible { background: #4752c4; }
+  #discord:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  #discord svg { flex: none; }
   /* the trailer: its YouTube thumbnail (docs/screens/video.jpg) with a play button; the video opens on YouTube (the page's CSP and
      COEP keep other sites' frames out) */
   #video { width: 100%; max-width: 860px; }
@@ -164,6 +170,7 @@
   <div id="acct" aria-live="polite"></div>
   <div id="now" hidden><span><b id="now-play">0</b> playing now</span><span><b id="now-on">0</b> online</span><span hidden><b id="now-ready">0</b> ready to race</span><span hidden><b id="now-open">0</b> open room<i id="now-open-s">s</i></span><span hidden><b id="now-race">0</b> online race<i id="now-race-s">s</i> in progress</span><span id="now-last-w">last online race <b id="now-last">-</b></span></div>
   <div id="note">Runs in Chrome, Edge and Safari on PC, Mac, Android, iPhone and iPad. The first start loads the game, later starts are quick.</div>
+  <a id="discord" href="https://discord.gg/A7T5gc22Vp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>Join the Discord</a>
   <section id="video" aria-label="Video">
     <a href="https://www.youtube.com/watch?v=sbHulbCC7gE" target="_blank" rel="noopener" title="Watch the video on YouTube"><img src="/screens/full/video.jpg" width="1280" height="720" alt="Video: NFS Porsche Unleashed — High Stakes tracks, Hot Pursuit, online, in your browser"><span class="pl" aria-hidden="true"></span></a>
   </section>
