@@ -1,5 +1,7 @@
 # EVO1: a player's report about Evolution (2026-12-28)
 
+State: released 2026-12-28 08:02 UTC (game module d59ed56677f0, with GAR1, STUCK1, HINT1 for old Macs and the "ready" count).
+
 "money does not show correctly and once you won the first tournament can't play the others, not even change cars"
 
 ## The money: ACCOUNT1, fixed

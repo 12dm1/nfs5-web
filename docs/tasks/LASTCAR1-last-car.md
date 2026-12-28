@@ -1,7 +1,7 @@
 # LASTCAR1: the last car outside career (2026-12-27)
 
 User: every start and every return from a race put the '50 356 into quick race and online. Now it is the car the player had last.
-**Status: released 2026-12-27.** Code: `runtime/pu_lastcar.c`; `LAST_CAR=0` turns it off.
+**Status: released 2026-12-27; the car just bought 2026-12-28.** Code: `runtime/pu_lastcar.c`; `LAST_CAR=0` turns it off.
 
 - One car per profile for quick race, knockouts, hot pursuit, 24 hours and online; kept in `SaveData/lastcar.txt` (profile, car id, which one of the
   garage or -1, colour), so it travels with a cloud save. Career and Factory Driver are not touched; career gets its own row of the garage back.

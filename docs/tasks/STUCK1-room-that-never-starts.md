@@ -1,6 +1,6 @@
 # STUCK1: a room whose race never starts (2026-12-27)
 
-State: done, tested locally, not released (needs a restart of the online server).
+State: released 2026-12-28 08:02 UTC (page + online server).
 
 Seen on the live server, room #126, 17:15 to 18:41 UTC: four players, "race start", then the creator's line broke for about 10 s (his page came back from another
 address), after 33 to 40 s three of them reloaded their pages, the fourth page stayed open and its race never started. The room stood as "racing" for 85 minutes, until the

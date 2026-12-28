@@ -1,6 +1,6 @@
 # GAR1: no automatic start; no false "Connection lost" (2026-12-27)
 
-State: done, tested locally; released with the next empty lobby (page + online server).
+State: released 2026-12-28 08:02 UTC (page + online server).
 
 ## The hang
 
