@@ -80,3 +80,4 @@ One `crash` report at 13:29 UTC (Windows, Edge, nvidia, 20 minutes in the game):
 - Fix: `pu_fe_begin_view` forgets what was drawn since the last view.
 - Checked with measurements (year 1962, one car sold so that the market has cars, back and forth): before 10 visits, at least 6 reads of a deleted car; after 13
   visits, none. The crash itself did not come in the local copy (25 visits).
+- Released 2026-12-28 13:51 UTC (wasm f56f6a59d74b, page 202612281349). A page opened before the release still has the bug.
