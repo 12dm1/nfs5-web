@@ -217,3 +217,8 @@
 004679EA  00008001    00000003          #   the same size in its "Increased texture allocation passed [%d]" line
 00467F46  00008001    00000003          #   004677E0's twin at 00467F45 (it makes the pool again when a race loads): the same
 00467F55  00008001    00000003          #   and its log line
+# ACCOUNT1 (a player, 2026-12-28: "money does not show correctly"): the account field lost its last digit, "14,75" of 14,750. The menus'
+# pictures and texts wait in one sorted queue (004DA5F0 draws it): depth, then a running number [65B970], then the address of the texture
+# or font. A picture takes ++number, a text number++, so the first text after a picture has the picture's own number and the addresses
+# decide; the field is drawn from the last digit on and its background came out on top of that digit. A text takes ++number as well
+004DA441  8944243040    4089442430        #   004DA350: mov [esp+30h], eax ; inc eax -> inc eax ; mov [esp+30h], eax

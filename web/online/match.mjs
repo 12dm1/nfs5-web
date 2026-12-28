@@ -39,7 +39,7 @@ export const T = {
   offer: 120000, ask: 660000,   // an offer nobody answered is forgotten (the page answers earlier); a message in the menus stays long
   pause: 120000,         // "Not now" of somebody who has "Join when possible" on
   quiet: 30000,          // a question that went away by itself (the other one left, the room closed): that long no new one
-  away: 600000,          // for whom others are still asked while he is away
+  away: 600000,          // after that much away nobody is asked for him any more, and he is not counted as ready
   call: 60000,           // sounds, at most that often
   hidden: 120000,        // a page in the background is not "in the game" any more
   wrong: 60000, wrongs: 5,
@@ -76,7 +76,8 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ready, chan
   const isReady = t => free(t) && t.m.join;
   const here = t => t.m.act && !t.m.hid;
   /** on whose behalf others may be asked: he is there, or he left the page not long ago and hears the sound */
-  const wants = t => isReady(t) && now() >= t.m.noTill && (here(t) || now() - t.m.hereAt < T.away);
+  const lately = t => here(t) || now() - t.m.hereAt < T.away;
+  const wants = t => isReady(t) && now() >= t.m.noTill && lately(t);
   const isOpen = g => !!g && !!g.host && games.get(g.id) === g && !g.racing && !(g.m && g.m.priv) && humans(g).length < MAX;
   const hostAt = g => { const t = tabOf(g.host); return t && t.m ? t.m.where : 'room'; };
   function room(t, fits) {
@@ -96,7 +97,7 @@ export function createMatch({ tabs, games, humans, say: chat, sayTo, ready, chan
   function numbers() {
     const n = now();
     return { game: [...tabs()].filter(t => (t.socket || t.socket === undefined) && !(t.m && t.m.hid && n - t.m.hidAt > T.hidden)).length,
-             ready: all().filter(isReady).length, open: [...games.values()].filter(isOpen).length };
+             ready: all().filter(t => isReady(t) && lately(t)).length, open: [...games.values()].filter(isOpen).length };
   }
 
   // ---- offers

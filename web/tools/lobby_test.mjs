@@ -647,6 +647,16 @@ test('overlay: away and wants to race: a sound, the window when he is back', w =
   a.is({ hid: false, act: true }); w.pass(1000); same(a.last('offer').kind, 'found', 'the window'); same(b.last('offer').kind, 'found', 'the other\'s');
 });
 
+// 2026-12-28: a page left open for ten hours was "1 ready" to everybody all night
+test('overlay: who is away for more than 10 minutes is not counted as ready', w => {
+  const a = w.page('A', { join: true }), b = w.page('B'), n = () => b.last('n').ready;
+  w.pass(1000); same(n(), 1, 'ready while he is there');
+  a.is({ act: false }); w.pass(9 * 60000); same(n(), 1, 'ready after 9 minutes away');
+  w.pass(2 * 60000); same(n(), 0, 'ready after 11 minutes away'); same(b.last('n').game, 2, 'he is still in the game');
+  a.is({ act: true }); w.pass(1000); same(n(), 1, 'ready when he is back');
+  a.is({ act: false }); w.pass(9 * 60000); same(n(), 1, 'his 10 minutes begin again');
+});
+
 test('overlay: a room somebody made: told in 10 s, the count, sorry', w => {
   const host = w.page('Host', { where: 'room' }), m = [w.page('M1'), w.page('M2')], r = w.page('R', { where: 'race' });
   const h = w.client('Host', host); h.create(PVP, RACER, 'Mine');

@@ -11,6 +11,10 @@ User: every start and every return from a race put the '50 356 into quick race a
   opponents". It is a stand-in only: the GT1 picked online is a 911 GT2 in quick race and the GT1 again online. Picking a car changes the last car.
 - The colour of a car of the list is kept, too, mixed ones as well; a garage car has its own.
 
+- Career (2026-12-28): a car just bought is the car of career's row (`OwnedCars.Car`) at once. The game left the old one there; a player
+  who had won the first tournament and bought the 356 A got "Your car does not meet the restrictions" until he found the list.
+  Seen on the frontend's tick: one car more, all the others still there, less cash. The garage is sorted, so the new row is not the last.
+
 ## Learned
 
 - The row is `zMergedList.Car` (+18h; garage first, then the stock cars). Who puts it to 0 or elsewhere without the player: a new frontend after every

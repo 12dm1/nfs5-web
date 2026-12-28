@@ -112,7 +112,8 @@ filter; texts in English; the same three numbers on the PLAY page; an offer miss
 - `q-keep` "Join when possible" is remembered between starts (he asked what the "week" in the question meant).
 
 **Follows from them (mine, on the page)**: the 10 s stand still while the creator is in the settings;
-pad button Back; in a race the keys 1 and 2 (pad: Back, d-pad down), as there is no cursor; "ready" counts only players whose game is open.
+pad button Back; in a race the keys 1 and 2 (pad: Back, d-pad down), as there is no cursor; "ready" counts only players whose game is open
+(since 2026-12-28 not those who have been away from the keyboard for more than 10 minutes: one page left open was "1 ready" all night).
 
 **Third round (user, 2026-12-27)**
 

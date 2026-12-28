@@ -12,6 +12,8 @@
  *  - Nothing kept yet: a profile of the demo mode (runtime/pu_demo.c) has its tuned 996 Turbo with the GT3 lid, anybody else a stock
  *    993 Turbo.
  *  - Career's garage has a row of its own under the same list (OwnedCars.Car): what is put there here is taken back for career.
+ *  - In career a car just bought becomes the car of that row (user 2026-12-28): the game left the old one there, and the next
+ *    tournament answered "Your car does not meet the restrictions" although the right one stood in the garage.
  * LAST_CAR=0 turns it off. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -227,6 +229,27 @@ static int put_back(CPU *c){
     return 1;
 }
 
+/* ---- career: the car just bought ---- */
+#define CASH 0x00691D90u
+static void bought(CPU *c, int type){
+    static uint32_t had[128]; static int n_had = -1; static int32_t cash; static char who[40];
+    uint32_t now[128];
+    const uint32_t own = type == 4 ? pu_fe_accessor(c, "OwnedCars.Car", 0x005D7D10u) : 0, v = own ? pu_guest_call(c, MR32(own + 0x2Cu), 0, NULL, 0) : 0;
+    const int n = v && MR32(v) ? (int)(MR32(v + 4u) - MR32(v)) / 4 : 0;
+    if (n <= 0 || n > 128){ n_had = -1; return; }
+    for (int i = 0; i < n; i++) now[i] = MR32(MR32(v) + 4u * (uint32_t)i);
+    if (n == n_had && !memcmp(now, had, 4u * (size_t)n)){ cash = (int32_t)MR32(CASH); return; }
+    int fresh = -1, same = 0;                                                 /* one more, all the others are still there, and it was paid for */
+    for (int i = 0; i < n; i++){ int k = 0; while (k < n_had && had[k] != now[i]) k++; if (k < n_had) same++; else fresh = i; }
+    if (n == n_had + 1 && n_had > 0 && same == n_had && (int32_t)MR32(CASH) < cash && !strcmp(who, g_name)){
+        const uint32_t a = (uint32_t)fresh;
+        vcall(c, own, 0x08, NULL, 0);                                         /* counts the garage again */
+        vcall(c, own, 0x2C, &a, 1); g_own_put = -1;
+        fprintf(stderr, "[lastcar] career: bought '%.40s', row %d of %d is the car now\n", (const char *)g_mem + now[fresh] + 6u, (int)MR32(own + 0x18u), n);
+    }
+    memcpy(had, now, 4u * (size_t)n); n_had = n; cash = (int32_t)MR32(CASH); snprintf(who, sizeof who, "%s", g_name);
+}
+
 static int same_profile(void){ return g_name[0] && !strncmp(g_name, (const char *)g_mem + PLAYER_NAME, sizeof g_name - 1); }
 /* 004F49F0 has picked a row (runtime/pu_lobby.c), called from there */
 void pu_lastcar_set(CPU *c, uint32_t from, uint32_t row){
@@ -287,7 +310,7 @@ void pu_lastcar_tick(CPU *c){
                 if (argb && argb != g_last->argb){ g_last->argb = argb; g_dirty = 1; g_dirty_t = now_s(); }
             }
         }
-    } else g_restore = 1;
+    } else { g_restore = 1; bought(c, type); }
     if (g_dirty && now_s() - g_dirty_t > 0.7){
         file_write();
         if (g_last && g_last->id) fprintf(stderr, "[lastcar] '%s' has car %d, %s, colour %08x\n", g_name, g_last->id, g_last->own < 0 ? "of the list" : "of the garage", g_last->argb);
