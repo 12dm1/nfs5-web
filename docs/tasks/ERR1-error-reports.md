@@ -66,3 +66,4 @@ The first two `crash` reports came 7 and 20 minutes after ERR3 went live (Window
   Otherwise the lists were written into memory that was not theirs (what else that broke is not known).
 - Fix (`runtime/pu_ext.c` OPP2): the 14 cars end with the game's own 7 (`sub_004f4ec0`, the accessor's destructor) and are built again with the next ones.
 - Checked: the kept addresses put on the next menu's data: the released build breaks off with the players' own stack, twice of two; the fixed one goes on, three of three.
+- Released 2026-12-28 12:05 UTC (wasm 86d2e216b928); seven reports of it from 10:55 to 12:00. A page opened before the release still has the bug.
