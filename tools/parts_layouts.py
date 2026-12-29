@@ -8,7 +8,11 @@ Reads the stock layouts from the game folder and writes the changed ones into th
 
 parts.lay: both lists, their buttons and frames move into x 48..358; the preview box is 364..598 x 118..432.
 carsetup.lay: the setup sliders stay; the inventory list (bottom) moves into x 48..358 as in parts.lay, the preview
-box is 364..598 x 281..433.  runtime/pu_parts.c has the two boxes too (SHOP_BOX, SETUP_BOX)."""
+box is 364..598 x 281..433.  runtime/pu_parts.c has the two boxes too (SHOP_BOX, SETUP_BOX).
+
+BEST1 (runtime/pu_best.c shows them, greys them and does the work): "buy best" and "sell all" lie over "buy" and "sell", and
+the setup page's two buttons under the list make room for "install best" between them.  They are hidden in the layout: a
+module from before them leaves them so."""
 import argparse, os, re
 
 def read_lay(path):
@@ -21,6 +25,7 @@ def read_lay(path):
 
 def write_lay(path, secs):
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if os.path.lexists(path): os.remove(path)    # the layers share files by hard links: never write through one
     open(path, 'wb').write(('\r\n\r\n'.join('\r\n'.join(s) for s in secs) + '\r\n').encode('latin1'))
 
 def get(sec, key):
@@ -82,7 +87,18 @@ def preview_box(n0, x0, y0, w, h):
     for i, s in enumerate(out): s[0] = f'[section.{n0 + i}]'
     return out
 
+def add_button(secs, like, name, text, helptext, callback, **changes):
+    """A hidden button right behind the one named `like`, a copy of it; the sections are numbered anew."""
+    at = [i for i, s in enumerate(secs) if get(s, 'name') == like]
+    if len(at) != 1: raise SystemExit(f'{like}: {len(at)} sections, 1 expected')
+    b = list(secs[at[0]])
+    for k, v in {'name': name, 'state': 'hidden', 'stringID': text, 'helptext': helptext, 'callback': callback, **changes}.items(): put(b, k, str(v))
+    secs.insert(at[0] + 1, b)
+    for i, s in enumerate(secs): s[0] = f'[section.{i}]'
+
 def parts_lay(secs):
+    add_button(secs, 'ID_BUYPARTBUTTON', 'ID_BUYBESTBUTTON', 30200, 30203, 'BUYBESTCALLBACK')
+    add_button(secs, 'ID_SELLPARTBUTTON', 'ID_SELLALLBUTTON', 30201, 30204, 'SELLALLCALLBACK')
     k = 310 / 440
     fx = lambda x: 48 + (x - 100) * k
     for s in secs[1:]:
@@ -94,6 +110,11 @@ def parts_lay(secs):
     return secs + preview_box(200, 364, 118, 234, 314)
 
 def carsetup_lay(secs):
+    # three buttons in a row as in parts.lay: 100 + 147, 246 + 148, 393 + 147
+    for s in secs:
+        if get(s, 'name') in ('ID_INSTALLBUTTON', 'ID_UNINSTALLBUTTON'): put(s, 'width', '147')
+        if get(s, 'name') == 'ID_PARTSDESC': put(s, 'pos', '393,422'); put(s, 'width', '147')
+    add_button(secs, 'ID_INSTALLBUTTON', 'ID_INSTALLBESTBUTTON', 30202, 30205, 'INSTALLBESTPARTS', pos='246,422', width='148', glintybox='1')
     k = 310 / 440
     fx = lambda x: 48 + (x - 100) * k
     for s in secs[1:]:

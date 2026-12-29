@@ -45,10 +45,11 @@ static uint32_t fbits(float f){ uint32_t u; memcpy(&u, &f, 4); return u; }
 /* ---- the pages ---- */
 void sub_005192c0_orig(CPU *); void sub_005193e0_orig(CPU *); void sub_004f18d0_orig(CPU *); void sub_004f1a00_orig(CPU *);
 void pu_wing_garage(void);      /* pu_wing.c: the GT3 lid in the garage's 996s' part lists */
-void sub_005192c0(CPU *restrict c){ const uint32_t self = c->ecx; pu_wing_garage(); sub_005192c0_orig(c); g_shop = self;
+void pu_best_page(CPU *c, uint32_t page, int shop);      /* pu_best.c: "buy best", "sell all", "install best" */
+void sub_005192c0(CPU *restrict c){ const uint32_t self = c->ecx; pu_wing_garage(); sub_005192c0_orig(c); g_shop = self; pu_best_page(c, self, 1);
     if (dbg()) fprintf(stderr, "[parts] shop page %08x\n", self); }
 void sub_005193e0(CPU *restrict c){ if (c->ecx == g_shop){ g_shop = 0; if (dbg()) fprintf(stderr, "[parts] shop page closed\n"); } sub_005193e0_orig(c); }
-void sub_004f18d0(CPU *restrict c){ const uint32_t self = c->ecx; sub_004f18d0_orig(c); g_setup = self;
+void sub_004f18d0(CPU *restrict c){ const uint32_t self = c->ecx; sub_004f18d0_orig(c); g_setup = self; pu_best_page(c, self, 0);
     if (dbg()) fprintf(stderr, "[parts] setup page %08x\n", self); }
 void sub_004f1a00(CPU *restrict c){ if (c->ecx == g_setup){ g_setup = 0; if (dbg()) fprintf(stderr, "[parts] setup page closed\n"); } sub_004f1a00_orig(c); }
 
