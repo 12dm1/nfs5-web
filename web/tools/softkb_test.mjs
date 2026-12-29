@@ -33,7 +33,7 @@ async function open(device, query, init) {
   const ctx = await browser.newContext(PHONES[device]), page = await ctx.newPage(), cdp = await ctx.newCDPSession(page), down = new Map();
   page.on('pageerror', e => check('no page error', false, e.message));
   if (init) await page.addInitScript(init);
-  await page.goto(`http://127.0.0.1:${PORT}/?log=1&nocloud=1${query}`);
+  await page.goto(`http://127.0.0.1:${PORT}/?log=1&nocloud=1&online=0${query}`);
   const touch = (type, touchPoints) => Promise.race([cdp.send('Input.dispatchTouchEvent', { type, touchPoints }), sleep(15000).then(() => { throw new Error(`${type} ${JSON.stringify(touchPoints)}: no answer from the browser`); })]);
   const g = {
     page, ctx,
@@ -53,7 +53,7 @@ async function open(device, query, init) {
     },
     async type(text) { for (const c of text) { if (/[A-Z]/.test(c)) await g.key('Shift'); await g.key(c === ' ' ? 'Space' : c.toLowerCase()); } },
     focus: () => page.evaluate(() => { const f = globalThis.nfs5Focus?.(); return f ? { mode: f.mode, items: f.page?.items.map(i => ({ id: i.id, kind: i.kind, command: i.command, x: i.x, y: i.y, width: i.width, height: i.height })) ?? [], at: f.page?.items.find(i => i.id === f.focusId)?.command } : null; }),
-    async until(test, seconds, what) { for (let t = 0; t < seconds * 4; t++) { const f = await g.focus(); if (f && test(f)) return f; await sleep(250); } check(what, false, `not in ${seconds} s`); throw new Error(what); },
+    async until(test, seconds, what) { for (let t = 0; t < seconds * 4; t++) { const f = await g.focus(); if (f && test(f)) return f; await sleep(250); } check(what, false, `not in ${seconds} s; there: ${(await g.focus())?.items.map(i => i.command ?? i.kind).join(' ')}`); throw new Error(what); },
     /** what the game was sent: window messages, key events, the cursor (web/src/input.ts mailbox) */
     sent: () => page.evaluate(async () => { const p = globalThis.game, r = await p.registered(3), m = new Int32Array(p.memory.buffer, r.ptr, 8); return [m[2], m[4], m[5], m[6]].join(' '); }),
     shown: sel => page.evaluate(s => { const e = document.querySelector(s); return !!e && getComputedStyle(e).display !== 'none'; }, sel),
@@ -97,7 +97,10 @@ async function profile() {
   const m = command(await g.until(f => command(f, 'OPTIONS') && command(f, 'SETTYPEMULTIPLAYER'), 20, 'the main menu after Esc'), 'OPTIONS');
   await g.button('bar-keyboard');
   check('the button closes it, the picture is back in its place', !await g.shown('#softkb') && await g.page.evaluate(() => document.querySelector('canvas').style.transform === ''));
-  await sleep(1500); await g.game(m.x + m.width / 2, m.y + m.height / 2);
+  await sleep(1500);
+  const over = await g.page.evaluate(([x, y]) => { const c = document.querySelector('canvas').getBoundingClientRect(), e = document.elementFromPoint(c.x + x / 640 * c.width, c.y + y / 480 * c.height); return e === document.querySelector('canvas') ? '' : `${e?.tagName}#${e?.id}.${e?.className}`; }, [m.x + m.width / 2, m.y + m.height / 2]);
+  if (over) console.log('     over the button OPTIONS lies: ' + over);
+  await g.game(m.x + m.width / 2, m.y + m.height / 2);
   await g.until(f => command(f, 'GOBACK') && f.items.length > 4, 20, 'the options'); await sleep(1500);
   await g.button('bar-keyboard'); await g.key('Esc');
   await g.until(f => command(f, 'SETTYPEMULTIPLAYER'), 20, 'Esc goes back to the main menu');

@@ -101,9 +101,11 @@ on Web Audio.
   720 lines without MSAA; a race frame costs about a third.
 
 ### Controls and sound
+- **Every key, button and pedal can be set** in one window: keyboard (with a WASD preset), gamepad, steering wheel with separate
+  pedals, H shifter or paddles, and a working **clutch**.
 - **Gamepads** with the standard layout in menus and races, with **rumble** on impacts.
 - **Touch controls** on phones and tablets: steering stick, gas, brake, hand brake, gears, camera, look back, reset,
-  pause; vibration on impacts; full screen and landscape on the first touch.
+  pause; vibration on impacts; full screen and landscape on the first touch. Size, sides and tilt steering can be chosen.
 - **Low-latency sound** through an AudioWorklet, without breaks while a track loads.
 
 ### Fixes

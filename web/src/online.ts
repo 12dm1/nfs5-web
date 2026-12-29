@@ -8,7 +8,7 @@
 // With a mouse the overlay can be made as small as the phone's button (user 2026-12-27): a person and one number, a message beside it.
 // On a touch screen (touch.ts touchScreen) nothing lies on the small picture: the overlay opens from a button of touchbar.ts, the
 // first question is a large window of the page, an offer is a line at the top, in the menus as in a race (off the driving controls).
-import { grab, padState } from './input';
+import { controls, grab, padState } from './input';
 import { touchScreen } from './touch';
 import { onTap, PERSON } from './touchbar';
 import type { LanStats } from './net/lan';
@@ -265,10 +265,15 @@ export function startOverlay(o: { memory: WebAssembly.Memory; ptr: number; lan: 
   // ---- the quiet line of a race
   const line = div('ov-line'); line.hidden = true; line.setAttribute('role', 'status'); stop(line); document.body.append(line);
   let lineTill = 0;
-  const cap = (k: string, p: string) => { if (touchScreen.on) return ''; const e = document.createElement('kbd'); e.textContent = now() - padState.padAt < 8000 ? p : k; return e; };
+  // CTRL1: never a key or a button the player drives with: 1 may be the first gear, and "Join now" leaves the race. None free: the mouse only
+  const drives = (d: 'keyboard' | 'pad', input: string) => Object.values(controls.driver.kept[d] ?? {}).some(l => l.includes(input));
+  const linePair = () => [['Digit1', 'Digit2'], ['Digit9', 'Digit0'], ['KeyO', 'KeyP']].find(p => !p.some(k => drives('keyboard', k))) ?? ['', ''];
+  let lineKeys = ['Digit1', 'Digit2'];
+  const cap = (k: string, p: string) => { if (touchScreen.on || !(now() - padState.padAt < 8000 ? p : k)) return ''; const e = document.createElement('kbd'); e.textContent = now() - padState.padAt < 8000 ? p : k; return e; };
   function lineOffer(of: Offer) {
     const a = button('Join now', () => lineAnswer(true)), b = button('Not during races', () => lineAnswer(false), 'q');
-    a.prepend(cap('1', 'Back')); b.prepend(cap('2', 'Down'));
+    lineKeys = linePair();
+    a.prepend(cap(lineKeys[0].slice(-1), drives('pad', 'b' + PAD_BACK) ? '' : 'Back')); b.prepend(cap(lineKeys[1].slice(-1), drives('pad', 'b' + PAD_DOWN) ? '' : 'Down'));
     const who = document.createElement('span'); who.textContent = `${of.who} is waiting to race`;
     line.replaceChildren(who, a, b);
     line.hidden = false; lineTill = now() + LINE_MS;
@@ -396,7 +401,7 @@ export function startOverlay(o: { memory: WebAssembly.Memory; ptr: number; lan: 
       else if (id === 'Backspace' && !asked) { code = code.slice(0, -1); codePaint(); }
       return true;
     }
-    if (!line.hidden && offer?.kind === 'line' && (id === 'Digit1' || id === 'Digit2')) { taken.add(id); lineAnswer(id === 'Digit1'); return true; }
+    if (!line.hidden && offer?.kind === 'line' && lineKeys.includes(id)) { taken.add(id); lineAnswer(id === lineKeys[0]); return true; }
     return taken.has(id);                             // a held key repeats
   };
   const NAV = [0, 1, 12, 13, 14, 15];
@@ -411,7 +416,7 @@ export function startOverlay(o: { memory: WebAssembly.Memory; ptr: number; lan: 
     else if (b === PAD_BACK && there && offer) answer(offer.kind === 'ask' ? 'yes' : 'no');
     else if (b === PAD_BACK && there) { setJoin(!kept.join, 'pad'); o.toast(`Join when possible: ${kept.join ? 'on' : 'off'}`); }
   };
-  const padMask = () => ask || codeGame ? NAV.reduce((m, b) => m | 1 << b, 0) : offer?.kind === 'line' && !line.hidden ? 1 << PAD_BACK | 1 << PAD_DOWN : there ? 1 << PAD_BACK : 0;
+  const padMask = () => ask || codeGame ? NAV.reduce((m, b) => m | 1 << b, 0) : offer?.kind === 'line' && !line.hidden ? [PAD_BACK, PAD_DOWN].reduce((m, b) => drives('pad', 'b' + b) ? m : m | 1 << b, 0) : there ? 1 << PAD_BACK : 0;
 
   // ---- what the game says
   function fromGame(l: string) {

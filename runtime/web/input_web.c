@@ -2,6 +2,8 @@
  * renderer/thrash_dx11.cpp does with its window on Windows: a mailbox of window messages + DirectInput key events +
  * key/button state, drained into the guest window's queue by kbd_pump. */
 #include "host_abi.h"
+#include "../pu_controls.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -26,13 +28,14 @@ typedef struct {
     Key keys[256];
     uint8_t dik[256];                   /* DirectInput keyboard state */
     uint8_t vk[256];                    /* GetAsyncKeyState */
-    /* the pad (web/src/input.ts) and what the page has to know for it */
-    volatile int32_t pad_on; volatile uint32_t pad_buttons;
-    volatile float pad_lx, pad_rt, pad_lt;
+    /* what the player does in a race (web/src/input.ts, runtime/pu_controls.h) and what the page has to know for it */
+    volatile int32_t ctl_on; volatile uint32_t ctl_act;
+    volatile float ctl_steer, ctl_gas, ctl_brake;
     volatile int32_t pad_mode, rumble_seq;
     volatile float rumble_low, rumble_high;
     volatile int32_t rumble_ms;
     volatile uint32_t key_box;          /* the Controllers page's key box to let go of (Esc in input.ts), taken by the frontend's tick */
+    volatile float ctl_clutch; volatile int32_t ctl_gear, ctl_digital;      /* 7752 */
 } Mail;
 static Mail g_mail = { .magic = 0x4B424D31u };
 
@@ -43,9 +46,11 @@ int win32_msg_room(void);
 
 int pu_pad_mode(void);
 void pu_race_menu_point(int *x, int *y);     /* pu_ext.c: the race's menus take the mouse in the HUD layout's space */
-int host_pad_read(uint32_t *buttons, float *lx, float *rt, float *lt){
-    if (!__atomic_load_n(&g_mail.pad_on, __ATOMIC_ACQUIRE)) return 0;
-    *buttons = g_mail.pad_buttons; *lx = g_mail.pad_lx; *rt = g_mail.pad_rt; *lt = g_mail.pad_lt;
+_Static_assert(offsetof(Mail, ctl_on) == 7708 && offsetof(Mail, key_box) == 7748 && offsetof(Mail, ctl_digital) == 7760, "web/src/input.ts has these offsets");
+int host_pad_read(CtlIn *in){
+    if (!__atomic_load_n(&g_mail.ctl_on, __ATOMIC_ACQUIRE)) return 0;
+    in->act = g_mail.ctl_act; in->steer = g_mail.ctl_steer; in->gas = g_mail.ctl_gas; in->brake = g_mail.ctl_brake;
+    in->clutch = g_mail.ctl_clutch; in->gear = g_mail.ctl_gear; in->digital = g_mail.ctl_digital;
     return 1;
 }
 uint32_t host_key_box(void){ return __atomic_exchange_n(&g_mail.key_box, 0u, __ATOMIC_ACQ_REL); }

@@ -6,6 +6,9 @@ import { api, ago, CloudError, deviceLabel, type Me } from './cloud/api';
 import { HUD_SIZES, MODS, readHud, readMods, saveMods } from './mods';
 import { zip } from './cloud/zip';
 import { UPDATES, whatsNew } from './updates';
+import { Driver, Reader, readKept } from './controls';
+import { openControls, renewControls } from './controls-window';
+import { ControlsSync } from './cloud/controls-sync';
 import { downloadZip, filesOfZip, keepLocalBackup, localBackups, profilesIn, readLocal, readLocalBackup, restoreLocal, withGameLock } from './cloud/sync';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -49,12 +52,14 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const errText = (e: unknown) => e instanceof CloudError ? e.message : e instanceof TypeError ? 'Cannot reach the server, check your connection' : String(e instanceof Error ? e.message : e);
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+let controlsOf = () => { };               // the account is another one now, or none: the controls (below)
 let me: Me | null | undefined;           // undefined: not known yet; null: no cloud saves on this server
 async function refresh(): Promise<void> {
   try { me = await api.me(); } catch { me = undefined; }
   renderLine();
 }
 function renderLine() {
+  controlsOf();
   const line = $('acct');
   line.replaceChildren();
   if (me === null) return;
@@ -151,6 +156,16 @@ play.addEventListener('click', async ev => {
   const look = () => lamp(whatsNew(store.get(UPD_SEEN)).lit);
   addEventListener('storage', ev => { if (ev.key === UPD_SEEN) look(); });          // opened in another tab
   look();
+}
+
+// ------------------------------------------------------------------------------------------ controls ----
+// CTRL1: the same window as in the game; the game page reads what it kept when it starts
+{
+  const host = { reader: new Reader(), driver: new Driver(readKept()), open: false, use(k: ReturnType<typeof readKept>) { host.driver.kept = k; } };
+  $('controls').addEventListener('click', () => { host.driver.kept = readKept(); openControls(host); });
+  // signed in: the account's come here, and what is changed here goes there
+  const sync = new ControlsSync(readKept, k => { host.use(k); renewControls(); });
+  controlsOf = () => { if (me?.user) void sync.start(); else sync.stop(); };
 }
 
 // ---------------------------------------------------------------------------------------------- bugs ----

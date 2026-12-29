@@ -51,6 +51,13 @@ export const api = {
   report: (text: string, contact: string, facts: Record<string, string>, save?: string) =>
     json<{ id: string; save?: boolean }>(call('POST', '/report', { text, contact, facts, ...(save ? { save } : {}) })),
   taken: async (user: string) => (await json<{ taken: boolean }>(call('GET', `/cloud/taken?u=${encodeURIComponent(user)}`))).taken,
+  /** CTRL1: the account's controls; at: when the server got them (0: none yet); null: this server has no accounts */
+  async controls(): Promise<{ user: string | null; at: number; kept: unknown } | null> {
+    try { return await json(call('GET', '/cloud/controls')); }
+    catch (e) { if (e instanceof CloudError && e.status === 404) return null; throw e; }
+  },
+  /** at: the ones these were made from; 412 when the account has others by now */
+  putControls: (at: number, kept: unknown) => json<{ at: number }>(call('PUT', '/cloud/controls', { at, kept })),
   /** the current save's zip, or a backup's */
   async download(backup?: string): Promise<Uint8Array> {
     const r = await call('GET', backup ? `/cloud/save?b=${encodeURIComponent(backup)}` : '/cloud/save');

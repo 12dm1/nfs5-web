@@ -84,6 +84,7 @@ function rawZip(entries, { flags = 0x800, method = null, badCrc = false, lieSize
   end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
   return Buffer.concat([...locals, cd, end]);
 }
+const putKeys = (obj, cookie, more = {}) => req('PUT', '/cloud/controls', { body: JSON.stringify(obj), headers: H(cookie, { 'Content-Type': 'application/json', ...more }) });
 const put = (zip, cookie, more = {}) => req('PUT', '/cloud/save', { body: zip, headers: H(cookie, { 'Content-Type': 'application/zip', ...more }) });
 const sav = (n, seed) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + seed) & 0xff; return b; };
 const saveFiles = (seed, profiles = 1) => [
@@ -245,6 +246,17 @@ try {
   check('another address can still register', r.status === 200);
   const v6a = await post('/cloud/login', { user: 'zz', password: 'x' }, null, { 'X-Real-IP': '2001:db8:1:2::1' });
   check('an IPv6 address is accepted', v6a.status === 401 || v6a.status === 400, String(v6a.status));
+
+  // ------------------------------------------------------------------------------------- the controls (CTRL1)
+  r = await post('/cloud/login', { user: 'Alice', password: 'new password 3' }, null, { 'X-Real-IP': '10.9.0.1' }); const again = cookieOf(r);
+  r = await req('GET', '/cloud/controls'); check('controls without a session: nobody\'s; a change: 401', r.status === 200 && r.json?.user === null && r.json.kept === null && (await putKeys({ at: 0, kept: { v: 1 } })).status === 401);
+  const mine = { v: 1, keyboard: { gas: ['KeyW', 'ArrowUp'] }, preset: 'wasd', wheel: { gas: ['046d-c24f#a2:1:-1', ''] }, opt: { lock: 31, vib: false }, touch: { steer: 'tilt', size: 120 } };
+  r = await putKeys({ at: 0, kept: { ...mine, evil: '<script>', pad: { gas: ['<img src=x>'], ok: ['b1'] }, opt: { ...mine.opt, x: { deep: 1 } } } }, again); const at1 = r.json?.at;
+  r = await req('GET', '/cloud/controls', { headers: { Cookie: again } }); check('controls: what is known comes back, the rest is dropped', r.json?.user === 'Alice' && r.json.at === at1 && JSON.stringify(r.json.kept) === JSON.stringify({ v: 1, keyboard: mine.keyboard, pad: { ok: ['b1'] }, wheel: mine.wheel, opt: mine.opt, touch: mine.touch, preset: 'wasd' }), JSON.stringify(r.json));
+  r = await putKeys({ at: 0, kept: mine }, again); check('controls made from older ones: 412', r.status === 412); r = await putKeys({ at: at1, kept: mine }, again); check('from the newest: taken, a later time', r.status === 200 && r.json.at > at1);
+  check('controls: no X-NFS5 403, another site 403, not ours 400, too big 413', (await req('PUT', '/cloud/controls', { body: '{}', headers: { Cookie: again, 'Content-Type': 'application/json' } })).status === 403 && (await putKeys({ at: 1, kept: mine }, again, { Origin: 'https://evil.example' })).status === 403
+    && (await putKeys({ at: 1, kept: [] }, again)).status === 400 && (await putKeys({ at: 1, kept: mine, x: 'y'.repeat(13000) }, again)).status === 413);
+  check('the saves are as they were', (await req('GET', '/cloud/me', { headers: { Cookie: again } })).json?.save?.rev > 0);
 
   // ------------------------------------------------------------------------------------- delete
   const bob = cookieOf(await post('/cloud/register', { user: 'Bob_1', password: 'bob password 1' }, null, { 'X-Real-IP': '10.7.0.1' }));

@@ -10,7 +10,9 @@ import { openSaves, type NoStorage } from './host/storage';
 import { HostKind } from './host/abi';
 import { MANIFEST_URL, DATA_BASE } from './host/datacache';
 import { attachRenderer, raceMode } from './gpu/renderer';
-import { attachInput } from './input';
+import { attachInput, controls } from './input';
+import { renewControls } from './controls-window';
+import { ControlsSync } from './cloud/controls-sync';
 import { attachLan } from './net/lan';
 import { attachTouch } from './touch';
 import { attachSoftKeyboard } from './softkb';
@@ -161,6 +163,9 @@ async function main() {
     setStatus('Cloud saves...');
     cloud = await startCloud({ saveDir, note: s => log(s), tell: s => { log('[cloud] ' + s); toast(s); } });
     if (cloud) addEventListener('pagehide', () => void cloud!.flush());
+    // CTRL1: the player's keys and buttons are the account's too. The game does not wait for them
+    const keys = new ControlsSync(() => controls.driver.kept, k => { controls.use(k); renewControls(); }, s => log(s));
+    void keys.start(); addEventListener('pagehide', () => keys.flush());
   }
   setStatus('Starting the game...');
   const p = await startProcess({

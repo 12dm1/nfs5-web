@@ -431,17 +431,22 @@ void sub_004980d0(CPU *restrict c){
     if (rb) memcpy(g_mem + b + 0x33C, own_b, 12);
 }
 
-/* ---- GP1 (PC wrapper enhanced/subsystems/gamepad): the page reads the Gamepad API and works the menus itself (web/src/input.ts); it
- * only needs to know which screen it is on. In a race the pad goes on top of what the bindings gave, just before the input frame's
- * packet is handed over. The native build has no pad: host_pad_read stays NULL. ---- */
-int host_pad_read(uint32_t *buttons, float *lx, float *rt, float *lt) __attribute__((weak));
+/* ---- GP1 / CTRL1: the page reads every device of the player (web/src/input.ts, controls.ts) and works the menus itself, it only needs
+ * to know which screen it is on. In a race it sends what the player does (runtime/pu_controls.h), not which button is down; that goes on
+ * top of what the game's own key bindings gave, just before the input frame's packet is handed over. The native build has no page:
+ * host_pad_read stays NULL. ---- */
+#include "pu_controls.h"
+void sub_00413890_orig(CPU *);
+void sub_0049e440_orig(CPU *);
+int host_pad_read(CtlIn *in) __attribute__((weak));
 void host_pad_rumble(float low, float high, int ms) __attribute__((weak));
-enum { PAD_A = 0, PAD_B = 1, PAD_X = 2, PAD_Y = 3, PAD_LB = 4, PAD_RB = 5 };    /* the standard mapping of the Gamepad API */
+static void controls_reset(void);
 static volatile int g_race_depth;
 static void pursuit_places(void);
 void sub_004152e0(CPU *restrict c){      /* the race loop: its screens are the race's, what runs outside it is the frontend */
     if (MR32(0x00657424u) == 2u) pursuit_places();                       /* the replay: 00426A80 opens the results at its start */
     { void pu_lastcar_flush(void); pu_lastcar_flush(); }
+    controls_reset();
     g_race_depth++;
     { void pu_career_raced(void); pu_career_raced(); }
     sub_004152e0_orig(c);
@@ -489,38 +494,113 @@ static void pad_direct_steer(int direct){
     g_steer_direct = direct;
 }
 static int clampi(int v, int lo, int hi){ return v < lo ? lo : v > hi ? hi : v; }
-/* 00413800 (entry): packet of player 0, byte 0: bit 0 hand brake, bits 3..7 event (2 up, 3 down, 5 reset); 1 steer -63..63; 2, 3 throttle, brake 0..126 */
+/* 00413800 (entry): packet of player 0, byte 0: bit 0 hand brake, bit 1 horn, bits 3..7 event; 1 steer -63..63; 2, 3 throttle, brake 0..126.
+ * The game's events: 2 gear up, 3 gear down, 5 reset, 10 / 11 left / right signal, 12 hazards, 13 lights, 15 high beams. It passes over the
+ * ones from 16 on, and a replay keeps the byte as it is (004143F0): 16..23 = the gear R, N, 1st..6th at once (an H shifter, a key per
+ * gear), 24..31 = how far the clutch is down, in sevenths. Through the packet and not into the car, or a replay would drive another race.
+ * One event per input frame (32 a second), the others wait. */
+#define CI_AUTOMATIC 0xCu                        /* carInfo: 00658098 before CARS1 moved the table */
+#define EV_GEAR 16
+#define EV_CLUTCH 24
+#define CLUTCH_STEPS 7
+static float g_clutch[16];                       /* by racer: 0 engaged .. 1 down */
+static struct { uint32_t prev, wait; int clutch, gear_wait; } g_ctl;
+static void controls_reset(void){ memset(g_clutch, 0, sizeof g_clutch); memset(&g_ctl, 0, sizeof g_ctl); }
+static int car_manual(uint32_t car){             /* 0049DD20 tests the same word: 1 = automatic */
+    const uint32_t slot = MR32(car + 0x520);
+    return slot < 16 && MR32(CARS_INFO + slot * 0x580u + CI_AUTOMATIC) != 1u;
+}
+/* the next event for the packet, 0 = none */
+static int next_event(const CtlIn *in){
+    static const struct { uint8_t act, ev; } E[] = { {ACT_UP, 2}, {ACT_DOWN, 3}, {ACT_RESET, 5}, {ACT_LSIG, 10}, {ACT_RSIG, 11}, {ACT_HAZARD, 12}, {ACT_LIGHTS, 13}, {ACT_HIGH, 15} };
+    const uint32_t car = player_car();
+    int gear = 0, clutch = 0;
+    if (car && guest_readable(car) && car_manual(car)){
+        const int now = (int8_t)MR8(car + 0xD82), count = (int)MR32(MR32(car + 0x760) + 0x50);
+        const int level = clampi((int)lroundf(in->clutch * CLUTCH_STEPS), 0, CLUTCH_STEPS);
+        if (level != g_ctl.clutch) clutch = EV_CLUTCH + level;
+        /* the game does not take a lower gear at the red line (0049946A), and an event needs a few frames to arrive: asked again */
+        if (g_ctl.gear_wait > 0) g_ctl.gear_wait--;
+        if (in->gear >= 0 && in->gear < count && in->gear < 8 && in->gear != now && !g_ctl.gear_wait) gear = EV_GEAR + in->gear;
+        if (clutch && (!gear || level > g_ctl.clutch)){ g_ctl.clutch = level; return clutch; }    /* down before the gear, up after it */
+        if (gear){ g_ctl.gear_wait = 6; return gear; }
+    }
+    for (unsigned i = 0; i < sizeof E / sizeof E[0]; i++)
+        if (g_ctl.wait & 1u << E[i].act){ g_ctl.wait &= ~(1u << E[i].act); return E[i].ev; }
+    return 0;
+}
 void pu_pad_input(void){
-    static uint32_t prev; static int pending; static int logged;
-    uint32_t b = 0; float lx = 0, rt = 0, lt = 0;
-    const int pad = host_pad_read && host_pad_read(&b, &lx, &rt, &lt);
-    if (!pad){ if (host_pad_read && g_steer_direct) pad_direct_steer(0); return; }
-    if (pu_pad_mode() != 2){ pad_direct_steer(0); prev = b; pending = 0; return; }
+    static int logged;
+    CtlIn in = {0};
+    const int on = host_pad_read && host_pad_read(&in);
+    if (!on){ if (host_pad_read && g_steer_direct) pad_direct_steer(0); return; }
+    if (pu_pad_mode() != 2){ pad_direct_steer(0); g_ctl.prev = in.act; g_ctl.wait = 0; return; }
     uint8_t *packet = g_mem + 0x005E99DCu;
-    const uint32_t rising = b & ~prev;
-    const int key_steer = (int8_t)packet[1], pad_steer = clampi((int)lroundf(lx * 63.0f), -63, 63);
-    const int pad_steers = abs(pad_steer) > abs(key_steer);
-    if (pad_steers) packet[1] = (uint8_t)(int8_t)pad_steer;
-    const int th = clampi((int)lroundf(rt * 126.0f), 0, 126), br = clampi((int)lroundf(lt * 126.0f), 0, 126);
+    const uint32_t a = in.act;
+    const int key_steer = (int8_t)packet[1], steer = clampi((int)lroundf(in.steer * 63.0f), -63, 63);
+    const int steers = abs(steer) > abs(key_steer);
+    if (steers) packet[1] = (uint8_t)(int8_t)steer;
+    const int th = clampi((int)lroundf(in.gas * 126.0f), 0, 126), br = clampi((int)lroundf(in.brake * 126.0f), 0, 126);
     if (th > packet[2]) packet[2] = (uint8_t)th;
     if (br > packet[3]) packet[3] = (uint8_t)br;
-    if (b & 1u << PAD_A) packet[0] |= 1;
-    /* one event per input frame, a pad event waits while the keyboard has one */
-    if (rising & 1u << PAD_RB) pending = 2;
-    else if (rising & 1u << PAD_LB) pending = 3;
-    else if (rising & 1u << PAD_Y) pending = 5;
-    if (pending && !(packet[0] >> 3)){ packet[0] = (uint8_t)((packet[0] & 7) | pending << 3); pending = 0; }
-    /* look behind is held, the camera changes on the rising edge the game finds itself */
-    const uint32_t bits = 0x005E954Cu + 4u * (MR32(0x005E99B8u) & 31u);
-    if (b & 1u << PAD_X) MR32(bits) |= 1u << 19;
-    if (b & 1u << PAD_B) MR32(bits) |= 1u << 23;
-    prev = b;
-    if (pad_steers) pad_direct_steer(MR32(0x005E99F4u) != 2);
+    if (a & 1u << ACT_HAND) packet[0] |= 1;
+    if (a & 1u << ACT_HORN) packet[0] |= 2;
+    g_ctl.wait |= a & ~g_ctl.prev & ACT_EVENTS;
+    g_ctl.prev = a;
+    if (!(packet[0] >> 3)) packet[0] = (uint8_t)((packet[0] & 7) | next_event(&in) << 3);
+    /* the bits of the race's own keys (00411760), held; the game finds the rising edge itself */
+    static const struct { uint8_t act, bit; } G[] = { {ACT_BACK, 19}, {ACT_LEFT, 20}, {ACT_RIGHT, 21}, {ACT_FORWARD, 22}, {ACT_CAMERA, 23}, {ACT_HUD, 24}, {ACT_MIRROR, 26},
+        {ACT_MAP, 27}, {ACT_MAPMODE, 28}, {ACT_MAPDOWN, 29}, {ACT_MAPUP, 30}, {ACT_CLEARHUD, 31}, {ACT_SKY, 16}, {ACT_FX, 17}, {ACT_MUSIC, 18} };
+    uint32_t bits = 0;
+    for (unsigned i = 0; i < sizeof G / sizeof G[0]; i++) if (a & 1u << G[i].act) bits |= 1u << G[i].bit;
+    if (bits) MR32(0x005E954Cu + 4u * (MR32(0x005E99B8u) & 31u)) |= bits;
+    /* keys ease the wheel as the game's own do; a stick or a wheel is where it is */
+    if (steers) pad_direct_steer(!in.digital && MR32(0x005E99F4u) != 2);
     else if (key_steer) pad_direct_steer(0);
-    if (!logged && (pad_steers || th || br)){ logged = 1; fprintf(stderr, "[pad] the pad drives: packet %02X %02X %02X %02X\n", packet[0], packet[1], packet[2], packet[3]); }
+    if (!logged && (steers || th || br)){ logged = 1; fprintf(stderr, "[pad] the page drives: packet %02X %02X %02X %02X\n", packet[0], packet[1], packet[2], packet[3]); }
     { static int pl = -1; static time_t last; if (pl < 0) pl = getenv("PADLOG") != 0;     /* PADLOG=1: the packet once a second */
       if (pl && time(0) != last){ last = time(0);
-          fprintf(stderr, "[pad] packet %02X %02X %02X %02X (pad buttons %08X lx %.2f rt %.2f lt %.2f)\n", packet[0], packet[1], packet[2], packet[3], b, lx, rt, lt); } }
+          fprintf(stderr, "[pad] packet %02X %02X %02X %02X (actions %08X steer %.2f gas %.2f brake %.2f clutch %.2f gear %d)\n", packet[0], packet[1], packet[2], packet[3],
+              a, in.steer, in.gas, in.brake, in.clutch, in.gear); } }
+}
+/* 00413890(gear, gears of the car), cdecl, from the player car's control step (004991E0, esi = the car): the gear asked for, by the packet's
+ * event. The events of our own (above) end here. */
+void sub_00413890(CPU *restrict c){
+    const uint32_t ev = MR8(0x005E9664u) >> 3, car = c->esi;
+    if (ev < EV_GEAR || !guest_readable(car) || !(MR32(car + 0x52C) & 4u)){ sub_00413890_orig(c); return; }
+    uint32_t gear = MR8(c->esp + 4);
+    const uint32_t count = MR32(c->esp + 8), slot = MR32(car + 0x520);
+    if (ev >= EV_CLUTCH){ if (slot < 16) g_clutch[slot] = (float)(ev - EV_CLUTCH) / CLUTCH_STEPS; }
+    else if (ev - EV_GEAR < count) gear = ev - EV_GEAR;
+    c->eax = gear;
+    POP32(c->eip);
+}
+/* 0049E440(car), cdecl, the torque in ST(0): engine and gearbox of one step. It has a way for an engine that turns nothing, in neutral,
+ * while a gear changes and with the rear wheels in the air ([00628F98] = 0): the revs follow the pedal alone. The clutch takes that way
+ * for this step; let out at high revs the game's own wheelspin follows. In between it slips: a part of the torque, and the revs come
+ * together more slowly. */
+#define REAR_ON_GROUND 0x00628F98u
+#define CLUTCH_BITES 0.3f
+#define CLUTCH_FREE 0.7f
+void sub_0049e440(CPU *restrict c){
+    const uint32_t car = MR32(c->esp + 4), slot = MR32(car + 0x520);
+    const float k = slot < 16 ? g_clutch[slot] : 0.0f;
+    if (k <= CLUTCH_BITES || MR8(car + 0xD82) == 1u){ sub_0049e440_orig(c); return; }
+    if (k >= CLUTCH_FREE){
+        const uint32_t ground = MR32(REAR_ON_GROUND);
+        MR32(REAR_ON_GROUND) = 0;
+        sub_0049e440_orig(c);
+        MR32(REAR_ON_GROUND) = ground;           /* 0049F160 goes on with it: the wheels' grip */
+        return;
+    }
+    const float grip = (CLUTCH_FREE - k) / (CLUTCH_FREE - CLUTCH_BITES);
+    float before, after;
+    memcpy(&before, g_mem + car + 0xDB4, 4);
+    sub_0049e440_orig(c);
+    memcpy(&after, g_mem + car + 0xDB4, 4);
+    after = before + (after - before) * grip;
+    memcpy(g_mem + car + 0xDB4, &after, 4);
+    ST(0) *= grip;
 }
 /* 0040F740 (entry), the car's tick: it turns car+430 (magnitude) and car+438 (high word: 3 ground, 4 wall, 5 car) into a sound over 1.5
  * and clears them. Magnitudes of full strength from the impacts of 129 traced races. */

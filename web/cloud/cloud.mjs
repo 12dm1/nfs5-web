@@ -3,6 +3,7 @@
 //
 // Storage (dir = --cloud, the service's state folder; files 0600, folders 0700, every write a temporary file + rename):
 //   accounts/<key>.json   { v, name, created, pw, sessions: [{ h, created, used, dev }], save, backups }
+//     controls: { at, kept } (CTRL1)
 //   saves/<key>/cur.zip   the current save (as uploaded, after zipcheck.mjs); b-<id>.zip the backups
 // key = the first 40 hex digits of SHA-256(lower-case name): file names never come from what a client typed.
 //
@@ -33,7 +34,22 @@ const SCRYPT_PARALLEL = 2, SCRYPT_QUEUE = 32;
 const MAX_SESSIONS = 20, SESSION_IDLE = 365 * DAY, SESSION_TOUCH = HOUR;
 const MAX_BACKUPS = 5, BACKUP_EVERY = 20 * HOUR;
 const EMPTY_ACCOUNT_DAYS = 30;
-const JSON_MAX = 4096;
+const JSON_MAX = 4096, CONTROLS_MAX = 12288;
+
+/** CTRL1: a player's controls (web/src/controls.ts Kept without `asked`) rebuilt from known parts only: tables of an action -> two inputs, options
+ *  that are a number, a yes or a word. What the page makes of the words is checked there again (parseKept). null: not one of these */
+export function plainControls(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || v.v !== 1) return null;
+  const out = { v: 1 }, obj = x => x && typeof x === 'object' && !Array.isArray(x);
+  for (const d of ['keyboard', 'pad', 'wheel']) if (obj(v[d])) {
+    const t = Object.entries(v[d]).slice(0, 64).filter(([id, l]) => /^[a-z0-9]{1,12}$/.test(id) && Array.isArray(l) && l.length <= 2 && l.every(x => typeof x === 'string' && /^[A-Za-z0-9#:.-]{0,64}$/.test(x)));
+    out[d] = Object.fromEntries(t);
+  }
+  for (const d of ['opt', 'touch']) if (obj(v[d]))
+    out[d] = Object.fromEntries(Object.entries(v[d]).slice(0, 32).filter(([id, x]) => /^[a-z]{1,12}$/.test(id) && (typeof x === 'boolean' || Number.isFinite(x) || (typeof x === 'string' && /^[a-z]{1,12}$/.test(x)))));
+  if (typeof v.preset === 'string' && /^[a-z]{1,12}$/.test(v.preset)) out.preset = v.preset;
+  return out;
+}
 
 export class HttpError extends Error {
   constructor(status, code, message, extra = {}) { super(message || code); this.status = status; this.code = code; this.extra = extra; }
@@ -120,6 +136,7 @@ export function createCloud({ dir, secure = false, log = () => {}, quotaBytes = 
     registerAll: new Limit(500, DAY),             // new accounts per day on the whole server
     put: new Limit(120, HOUR),                    // uploads per account
     get: new Limit(300, HOUR),                    // downloads per account
+    controls: new Limit(120, HOUR),               // changed controls per account
     logLines: new Limit(20, MIN),                 // log lines a client can cause
   };
   const pruner = setInterval(() => { for (const l of Object.values(L)) l.prune(); }, MIN);
@@ -227,10 +244,10 @@ export function createCloud({ dir, secure = false, log = () => {}, quotaBytes = 
       req.on('close', () => { if (!done) { done = true; reject(new HttpError(400, 'aborted', 'Aborted')); } });
     });
   }
-  async function readJson(req) {
+  async function readJson(req, max = JSON_MAX) {
     if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'type', 'JSON expected');
     let v;
-    try { v = JSON.parse((await readBody(req, JSON_MAX)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'json', 'Bad request'); }
+    try { v = JSON.parse((await readBody(req, max)).toString('utf8')); } catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'json', 'Bad request'); }
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'json', 'Bad request');
     return v;
   }
@@ -445,6 +462,27 @@ export function createCloud({ dir, secure = false, log = () => {}, quotaBytes = 
     });
   }
 
+  // CTRL1: the controls, beside the saves (in the account's file): at = when they came, what a change is made from (web/src/cloud/controls-sync.ts)
+  async function getControls(req, res) {
+    const s = await sessionOf(req);
+    send(res, 200, s ? { user: s.acct.name, at: s.acct.controls?.at ?? 0, kept: s.acct.controls?.kept ?? null } : { user: null, at: 0, kept: null });
+  }
+  async function putControls(req, res) {
+    const s = await needSession(req);
+    if (!L.controls.take(s.key)) throw new HttpError(429, 'rate', 'Too many changes, try again later', { retry: L.controls.retryAfter(s.key) });
+    const b = await readJson(req, CONTROLS_MAX), kept = plainControls(b.kept);
+    if (!kept || !Number.isFinite(b.at)) throw new HttpError(400, 'json', 'Bad request');
+    await locked(s.key, async () => {
+      const a = await loadAccount(s.key);
+      if (!a) throw new HttpError(401, 'auth', 'Not signed in');
+      const had = a.controls?.at ?? 0;
+      if (b.at !== had) throw new HttpError(412, 'conflict', 'The account has other controls by now');
+      a.controls = { at: Math.max(Date.now(), had + 1), kept };
+      await storeAccount(s.key, a);
+      send(res, 200, { at: a.controls.at });
+    });
+  }
+
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith('/cloud/')) return false;
@@ -466,6 +504,8 @@ export function createCloud({ dir, secure = false, log = () => {}, quotaBytes = 
       else if (route === 'POST /cloud/delete') await removeAccount(req, res, ip);
       else if (route === 'GET /cloud/save') await getSave(req, res, url);
       else if (route === 'PUT /cloud/save') await putSave(req, res, ip);
+      else if (route === 'GET /cloud/controls') await getControls(req, res);
+      else if (route === 'PUT /cloud/controls') await putControls(req, res);
       else if (route === 'GET /cloud/taken') {
         const u = url.searchParams.get('u') || '';
         send(res, 200, { taken: names.has(u.toLowerCase()) });

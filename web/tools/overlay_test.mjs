@@ -39,6 +39,7 @@ const SEED = ['8NetHost.sav', 'NetHost1.hud', 'NetHost2.hud', 'player.lst'].join
 async function open(tag, env = '', kept = null, seed = SEED) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 960 } }), page = await ctx.newPage();
   page.on('websocket', ws => ws.on('framereceived', f => { if (p.onText && typeof f.payload !== 'string') p.onText(f.payload.toString('latin1')); }));
+  if (tag === 'A' && arg('do', '') === 'wasd') await page.addInitScript(() => { localStorage.setItem('nfs5.controls', JSON.stringify({ v: 1, preset: 'wasd', keyboard: { gas: ['KeyW', 'ArrowUp'], brake: ['KeyS'], left: ['KeyA'], right: ['KeyD'], g1: ['Digit1'], g2: ['Digit2'], pause: ['Escape'] } })); });
   if (kept) await page.addInitScript(k => { if (!localStorage.getItem('nfs5.online')) localStorage.setItem('nfs5.online', JSON.stringify(k)); }, kept);
   page.on('pageerror', e => feed(`[${tag}] pageerror ${e.message}\n`));
   page.on('console', m => { if (m.type() === 'error') feed(`[${tag}] console ${m.text()}\n`); });
@@ -195,7 +196,8 @@ try {
       m = mark(); await mode(114); say((await line(/^\[A\].*\[cars\] rule 8: 2 cars/, 8, m)).slice(12));
     } finally { clearInterval(wake); }
   }
-  if (CASE === 'line') {
+  if (CASE === 'line') {                                             // --do wasd: his 1 is the first gear (CTRL1): the line has 9 and 0 then
+    const wasd = arg('do', '') === 'wasd';
     const a = await open('A', '', { yes: true, join: false, races: true }); await sleep(3000); const b = await open('B', '', { yes: true, join: false, races: true });
     await Promise.all([menu(a), menu(b)]); const m = mark();
     await a.at(233, 56); await sleep(1500); await a.press('SETTYPEQUICKRACE'); await line(/^\[A\].*at menu quickrace/i, 10, m); await sleep(2500); await a.at(355, 468); await sleep(2500); await a.shot('quickrace');
@@ -203,7 +205,9 @@ try {
     const wake = setInterval(() => { void a.page.keyboard.press('ArrowUp', { delay: 700 }).catch(() => {}); if (!b.busy) void b.page.mouse.move(600 + Math.random() * 40, 700).catch(() => {}); }, 1500);
     try {
       await b.page.locator('#overlay .join').click(); await line(/^\[A\].*offer \d+: line/, 8, m); await sleep(1000); await a.shot('line'); say('A sees the line');
-      await a.page.keyboard.press('Digit1', { delay: 100 }); await line(/^\[A\].*offer \d+ \(line\): yes/, 4, m);
+      const caps = await a.page.evaluate(() => [...document.querySelectorAll('.ov-line kbd')].map(e => e.textContent).join(' ')); say(`its keys: ${caps}`); if (caps !== (wasd ? '9 0' : '1 2')) throw new Error('other keys than expected');
+      if (wasd) { const from = lines.length; await a.page.keyboard.press('Digit1', { delay: 100 }); await a.page.keyboard.press('Digit2', { delay: 100 }); await sleep(1500); if (lines.slice(from).some(l => /\(line\): /.test(l)) || !(await a.page.locator('.ov-line').isVisible())) throw new Error('a gear key answered the line'); say('1 and 2 are gears, he races on'); }
+      await a.page.keyboard.press(wasd ? 'Digit9' : 'Digit1', { delay: 100 }); await line(/^\[A\].*offer \d+ \(line\): yes/, 4, m);
       await line(/^\[A\].*leaves the race/, 4, m); say('A leaves the race');
       await line(/^\[A\].*went ok/, 45, m); say('A has made the room'); await line(/^\[B\].*offer \d+: found/, 8, m); say('B: race found');
     } finally { clearInterval(wake); }

@@ -1,10 +1,13 @@
 // nfs5-web WEB3: keyboard and mouse into the mailbox of runtime/web/input_web.c.
 // Layout (bytes): magic 0, msg_head 4, msg_tail 8, key_head 12, key_tail 16, mx 20, my 24, msgs 28 (256 * 12),
-// keys 3100 (256 * 16), dik 7196, vk 7452, then the pad: on 7708, buttons 7712, lx, rt, lt (floats) 7716; mode 7728 (from the
-// game: 0 frontend, 1 race menu, 2 driving), rumble seq 7732, low, high (floats) 7736, ms 7744; key box to let go of 7748 (to the game).
+// keys 3100 (256 * 16), dik 7196, vk 7452, then what the player does in a race (controls.ts, runtime/pu_controls.h): on 7708, actions 7712,
+// steer, gas, brake (floats) 7716; mode 7728 (from the game: 0 frontend, 1 race menu, 2 driving), rumble seq 7732, low, high (floats) 7736,
+// ms 7744; key box to let go of 7748 (to the game); clutch (float) 7752, gear 7756, digital steering 7760.
 import { readFocusPage, readRaceFocusPage, readRows, moveFocus, focusActivationPoint, type FocusItem } from './focus-page';
 import { createPadKeyboard, type PadKeyboard } from './padkb';
 import { nextFocus, type FocusDirection } from './focus-geometry';
+import { Driver, Reader, fromGame, longName, readKept, saveKept, shortName, type Kept } from './controls';
+import { openControls } from './controls-window';
 
 const WM = { KEYDOWN: 0x100, KEYUP: 0x101, CHAR: 0x102, SYSKEYDOWN: 0x104, SYSKEYUP: 0x105, MOVE: 0x200, WHEEL: 0x20A };
 // KeyboardEvent.code -> [DirectInput code / scan code (0x80 = extended), Windows virtual key]
@@ -31,8 +34,10 @@ const K: Record<string, [number, number]> = {
 // numeric keypad's (the same keys to the game, NumLock on or off). In a race it reads no key while Shift, Ctrl or Alt is held.
 const BINDABLE = /^(Key[A-Z]|Space|Comma|Period|Slash|Semicolon|Equal|Bracket(Left|Right)|Backslash|Backquote|Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down)|Insert|Delete|Numpad([0-46-9]|Decimal))$/;
 
-/** The on-screen controls of a touch screen (touch.ts) as a second pad, merged with a real one while driving. */
-export const touchPad = { active: false, buttons: 0, lx: 0, rt: 0, lt: 0 };
+/** The on-screen controls of a touch screen (touch.ts), merged with the other devices while driving. act: bits of controls.ts */
+export const touchPad = { active: false, act: 0, pause: false, lx: 0, rt: 0, lt: 0, digital: false };
+/** CTRL1: the devices and what they do, shared with the Controls window (controls-window.ts). open: the window has every key and button */
+export const controls = { reader: new Reader(), driver: new Driver(readKept()), open: false, use: (k: Kept) => { controls.driver.kept = k; } };
 /** What the page's other parts need to know: the game's screen (0 frontend, 1 race menu, 2 driving), when a real pad last moved. */
 export const padState = { mode: -1, padAt: -1e9, rumble: (_ms: number) => { } };
 /** ON3: what the online overlay takes for itself (online.ts): a key (true: the game does not get it), and the pad's buttons of the mask. */
@@ -501,12 +506,28 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     if (e.isTrusted) syncModifiers(e);
     if (grab.key?.(e.code, e.key, down)) return;
     if (padkb?.key(e.code, down)) return;
+    if (raceKey(e, down)) return;
     if (focusKey(e, down)) {
       // a key the game saw go down (it opened the page the focus layer now has) also goes up there, or its next press is no press
       if (!down && gameDown.has(e.code)) gameKey(e, false);
       return;
     }
     gameKey(e, down);
+  };
+  // CTRL1: in a race the player's own keys are actions (controls.ts), the game sees none of them; as long as the player changed no key the game
+  // reads the keyboard itself, with the keys of its own Controllers page. The digits stay the overlay's (above).
+  const raceKeys = new Set<string>();
+  const raceKey = (e: KeyboardEvent, down: boolean): boolean => {
+    if ((e as KeyboardEvent & { pad?: boolean }).pad) return false;
+    if (!down && raceKeys.delete(e.code)) return true;
+    if (!controls.driver.kept.keyboard) return false;
+    const mode = Atomics.load(i32, 7728 >> 2);
+    if (mode === 2) { if (down && !e.repeat) raceKeys.add(e.code); return down || !gameDown.has(e.code); }
+    if (mode !== 1 || focusId) return false;
+    const to = controls.driver.menuKey(e.code);
+    if (to === e.code) return false;
+    if (to) gameKey({ code: to, key: '', altKey: false, ctrlKey: false, shiftKey: false, repeat: e.repeat, preventDefault() { } } as unknown as KeyboardEvent, down);
+    return true;
   };
   // KB3: the keys the game saw go down and not yet up. The game keeps its own table of held keys from WM_KEYDOWN / WM_KEYUP
   // (0053B450 / 0053B6B0 -> 005DE028), and the race's bindings (00411C20) read nothing while it says Shift, Ctrl or Alt is held;
@@ -516,6 +537,7 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   // reports as held goes up before the next key.
   const gameDown = new Set<string>();
   const releaseGameKeys = () => {
+    raceKeys.clear();
     for (const code of [...gameDown])
       gameKey({ code, key: '', altKey: false, ctrlKey: false, shiftKey: false, repeat: false, preventDefault() { } } as unknown as KeyboardEvent, false);
     for (let i = 0; i < 256; i++) { if (dik[i]) { keyEvent(i, false); dik[i] = 0; } vk[i] = 0; }
@@ -641,13 +663,14 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   window.addEventListener('pointercancel', touchUp);
   el.addEventListener('wheel', e => { e.preventDefault(); msg(WM.WHEEL, ((e.deltaY > 0 ? -120 : 120) << 16) >>> 0, pos(e)); }, { passive: false });
 
-  // ---- The pad (PC wrapper enhanced/subsystems/gamepad). Only pads with the standard mapping: wheels keep to their own. In menus the
-  // left stick is the cursor, A clicks, B and Start are Escape, the d-pad the arrows, the right stick the wheel. While driving Start is
-  // Escape and the rest goes to the game's packet (pu_pad_input in runtime/pu_ext.c).
+  // ---- The pad (PC wrapper enhanced/subsystems/gamepad). In menus the left stick is the cursor, A clicks, B and Start are Escape, the d-pad the
+  // arrows, the right stick the wheel; a steering wheel has its d-pad and its first two buttons there. While driving every device goes
+  // through the player's own table (controls.ts) to the game's packet (pu_pad_input in runtime/pu_ext.c).
   const f32 = new Float32Array(sab, ptr, 4096 / 4 + 2048);
-  const PAD_ON = 7708 >> 2, PAD_BUTTONS = PAD_ON + 1, PAD_LX = PAD_ON + 2, PAD_RT = PAD_ON + 3, PAD_LT = PAD_ON + 4, PAD_MODE = PAD_ON + 5, RUMBLE_SEQ = PAD_ON + 6;
-  const B = { A: 0, B: 1, X: 2, LT: 6, RT: 7, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
-  const REPEAT_DELAY = 400, REPEAT_PERIOD = 80, CURSOR_SPEED = 1.2, CURSOR_CURVE = 1.8, WHEEL_NOTCHES = 8, STICK_DEAD = 0.10, TRIGGER_DEAD = 0.05;
+  const PAD_ON = 7708 >> 2, CTL_ACT = PAD_ON + 1, CTL_STEER = PAD_ON + 2, CTL_GAS = PAD_ON + 3, CTL_BRAKE = PAD_ON + 4, PAD_MODE = PAD_ON + 5, RUMBLE_SEQ = PAD_ON + 6;
+  const CTL_CLUTCH = 7752 >> 2, CTL_GEAR = CTL_CLUTCH + 1, CTL_DIGITAL = CTL_CLUTCH + 2;
+  const B = { A: 0, B: 1, X: 2, START: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+  const REPEAT_DELAY = 400, REPEAT_PERIOD = 80, CURSOR_SPEED = 1.2, CURSOR_CURVE = 1.8, WHEEL_NOTCHES = 8, STICK_DEAD = 0.10;
   const press = (code: string, down: boolean, repeat = false) =>
     key({ code, key: '', altKey: false, ctrlKey: false, repeat, pad: true, preventDefault() { } } as unknown as KeyboardEvent, down);
   const padKeys: Record<string, { down: boolean, next: number }> = {};
@@ -662,6 +685,7 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
   };
   const cursorParam = () => (Math.floor(cursorX * 65536) | Math.floor(cursorY * 65536) << 16) >>> 0;
   let padRaw = 0, padMine = 0;
+  let actLatched = 0, pauseLatched = false;
   let mode = -1, latched = 0, padMouse = false, padFocusA = false, wheelRest = 0, lastTime = 0, rumbleSeen = 0, wasOn = false;
   const setMouse = (down: boolean) => {
     if (down === padMouse) return;
@@ -679,51 +703,56 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     const k = Math.min(1, (m - STICK_DEAD) / (1 - STICK_DEAD)) / m;
     return [x * k, y * k];
   };
-  const deadTrigger = (v: number) => v <= TRIGGER_DEAD ? 0 : Math.min(1, (v - TRIGGER_DEAD) / (1 - TRIGGER_DEAD));
   const padTick = (now: number) => {
     requestAnimationFrame(padTick);
     const seconds = Math.min(0.1, (now - lastTime) / 1000);
     lastTime = now;
-    // a pad with the standard layout first (the latest used); else any pad, read as if it had that layout (most generic pads
-    // put the face buttons and the left stick where the standard one has them)
-    let pad: Gamepad | null = null;
-    if (navigator.getGamepads && document.hasFocus())
-      for (const p of navigator.getGamepads()) {
-        if (!p || !p.connected) continue;
-        if (p.mapping === 'standard') { if (!pad || pad.mapping !== 'standard' || p.timestamp > pad.timestamp) pad = p; }
-        else if (!pad) pad = p;
-      }
+    const reader = controls.reader, kept = controls.driver.kept;
+    reader.read(navigator.getGamepads && document.hasFocus() ? navigator.getGamepads() : []);
     const gameMode = Atomics.load(i32, PAD_MODE);
     padState.mode = gameMode;
-    const touch = touchPad.active && gameMode === 2;
-    if (!pad && !touch) {
+    const touch = touchPad.active && gameMode === 2, wheels = reader.wheels.size > 0, own = !!kept.keyboard && gameMode === 2;
+    if (gameMode !== 2) raceKeys.clear();
+    if (!reader.pad && !wheels && !touch && !own || controls.open) {
       if (wasOn) { Atomics.store(i32, PAD_ON, 0); releaseAll(now); wasOn = false; }
+      latched = actLatched = ~0; pauseLatched = true;     // what is held when the Controls window closes counts from its next press
       return;
     }
     wasOn = true;
+    // the menus' buttons: the standard pad's; a device without that layout is read as one until it is set up, a wheel has its d-pad and two buttons
+    const pad = reader.pad ?? (kept.wheel ? null : navigator.getGamepads().find(p => p?.connected) ?? null);
     let bits = 0;
-    if (pad) {
-      pad.buttons.forEach((b, i) => { if (b.pressed && i < 32) bits |= 1 << i; });
-      if (bits || pad.axes.some(a => Math.abs(a) > 0.3)) padState.padAt = now;
+    pad?.buttons.forEach((b, i) => { if (b.pressed && i < 32) bits |= 1 << i; });
+    if (kept.wheel) for (const [k, v] of reader.now) {
+      const m = v > 0.5 ? /#(?:h\d+([udlr])|b([01]))$/.exec(k) : null;
+      if (m) bits |= 1 << (m[1] ? { u: B.UP, d: B.DOWN, l: B.LEFT, r: B.RIGHT }[m[1] as 'u'] : +m[2]);
     }
-    if (touch) bits |= touchPad.buttons;
+    if (bits || pad?.axes.some(a => Math.abs(a) > 0.3 && Math.abs(a) <= 1) || (kept.wheel && Math.abs(f32[CTL_STEER]) > 0.1)) padState.padAt = now;
     const mine = bits & ~padRaw & grab.mask;            // the overlay's buttons: not the game's until they are let go
     padRaw = bits; padMine = (padMine | mine) & bits; bits &= ~(padMine | grab.mask);
     for (let b = 0; mine >> b; b++) if (mine >> b & 1) grab.pad(b);
-    if (gameMode !== mode) { latched = bits; releaseAll(now); mode = gameMode; }   // A that clicked Continue is not the hand brake
+    if (gameMode !== mode) { latched = bits; actLatched = ~0; pauseLatched = true; releaseAll(now); mode = gameMode; }   // A that clicked Continue is not the hand brake
     latched &= bits;
     const held = bits & ~latched;
     const is = (b: number) => (held & 1 << b) !== 0;
     const menu = mode !== 2;
-    let [lx, ly] = pad ? deadStick(pad.axes[0] ?? 0, pad.axes[1] ?? 0) : [0, 0];
-    if (touch && Math.abs(touchPad.lx) > Math.abs(lx)) lx = touchPad.lx;
-    u32[PAD_BUTTONS] = (held & ~(1 << B.START)) >>> 0;
-    f32[PAD_LX] = lx;
-    const trigger = (b: number) => pad && (is(b) || (pad.buttons[b]?.value ?? 0) > 0) ? deadTrigger(pad.buttons[b]?.value ?? 0) : 0;
-    f32[PAD_RT] = Math.max(trigger(B.RT), touch ? touchPad.rt : 0);
-    f32[PAD_LT] = Math.max(trigger(B.LT), touch ? touchPad.lt : 0);
+    const [lx, ly] = menu && pad ? deadStick(pad.axes[0] ?? 0, pad.axes[1] ?? 0) : [0, 0];
+    if (!menu) for (let b = 0; b < 32; b++) if ((padMine | grab.mask) >> b & 1) reader.now.delete('b' + b);
+    const d = controls.driver.drive(reader, own ? raceKeys : null, now);
+    if (touch) {
+      if (Math.abs(touchPad.lx) > Math.abs(d.steer)) { d.steer = touchPad.lx; d.digital = touchPad.digital; }
+      d.gas = Math.max(d.gas, touchPad.rt); d.brake = Math.max(d.brake, touchPad.lt); d.act = (d.act | touchPad.act) >>> 0;
+      if (touchPad.pause) d.keys.add('Escape');
+    }
+    actLatched &= d.act;
+    u32[CTL_ACT] = menu ? 0 : (d.act & ~actLatched) >>> 0;
+    f32[CTL_STEER] = d.steer; f32[CTL_GAS] = d.gas; f32[CTL_BRAKE] = d.brake; f32[CTL_CLUTCH] = d.clutch;
+    i32[CTL_GEAR] = d.gear; i32[CTL_DIGITAL] = d.digital ? 1 : 0;
     Atomics.store(i32, PAD_ON, 1);
-    setKey('Escape', is(B.START) || (menu && is(B.B)), now);
+    const pause = d.keys.has('Escape');
+    if (!pause) pauseLatched = false;
+    setKey('Escape', menu ? is(B.B) || is(B.START) || (mode === 1 && pause && !pauseLatched && !is(B.A)) : pause && !pauseLatched, now);
+    if (menu) for (const k of ['F1', 'F2', 'F3', 'F4']) setKey(k, mode === 1 && d.keys.has(k), now);
     setKey('ArrowUp', menu && is(B.UP), now);
     setKey('ArrowDown', menu && is(B.DOWN), now);
     setKey('ArrowLeft', menu && is(B.LEFT), now);
@@ -751,23 +780,87 @@ export function attachInput(memory: WebAssembly.Memory, ptr: number, el: HTMLEle
     const seq = Atomics.load(i32, RUMBLE_SEQ);
     if (seq !== rumbleSeen) {
       rumbleSeen = seq;
-      if (touch && !pad) padState.rumble(i32[PAD_ON + 9]);
-      const a = (pad as unknown as { vibrationActuator?: { playEffect(t: string, p: object): Promise<unknown> } } | null)?.vibrationActuator;
+      if (touch && !reader.pad) padState.rumble(i32[PAD_ON + 9]);
+      const a = kept.opt.vib ? (navigator.getGamepads()[reader.pad?.index ?? -1] as unknown as { vibrationActuator?: { playEffect(t: string, p: object): Promise<unknown> } } | null)?.vibrationActuator : undefined;
       a?.playEffect('dual-rumble', { startDelay: 0, duration: i32[PAD_ON + 9], strongMagnitude: Math.min(1, f32[PAD_ON + 7]), weakMagnitude: Math.min(1, f32[PAD_ON + 8]) }).catch(() => { });
     }
   };
   requestAnimationFrame(padTick);
-  // the Controllers page has the keyboard's keys only: someone with a pad or a touch screen is told so once
-  const controllersNote = window.setInterval(() => {
-    if (!wasOn && !matchMedia('(pointer: coarse)').matches || Atomics.load(i32, PAD_MODE) !== 0) return;
-    if (!readFocusPage(memory.buffer)?.items.some(x => x.kind === 'binding')) return;
-    clearInterval(controllersNote);
-    notice('These are the keys of the keyboard. A gamepad and the touch controls work beside them and need no setup');
-  }, 500);
-  // the browser shows a pad to the page after its first button press: say so when it comes, and which layout it is read with
-  window.addEventListener('gamepadconnected', e => notice(`Gamepad: ${e.gamepad.id.replace(/\s*\(.*$/, '') || 'connected'}` +
-    (e.gamepad.mapping === 'standard' ? '' : ' (layout not standard: read as a standard pad)')));
+  // CTRL1: the game's own Controllers page (Options) has ten keys of the keyboard and nothing else: the Controls window opens over it, once
+  // per visit. In a race's pause a button in the corner opens it (the pad's Y)
+  const menuButton = document.createElement('button');
+  menuButton.id = 'ctl-open'; menuButton.type = 'button'; menuButton.hidden = true;
+  menuButton.style.cssText = 'position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));z-index:11;min-height:44px;padding:0 18px;border:1px solid #3a3a3c;border-radius:6px;background:#141416;color:#e8e6e3;font:700 15px system-ui,sans-serif;cursor:pointer';
+  for (const t of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) menuButton.addEventListener(t, e => e.stopPropagation());
+  document.body.appendChild(menuButton);
+  const word = (a: number) => a + 4 <= memory.buffer.byteLength ? new DataView(memory.buffer).getUint32(a, true) : 0;
+  const openWindow = (setup = false) => {
+    clearFocus(); releaseGameKeys(); menuButton.hidden = true;
+    goes = 0;
+    openControls(controls, setup ? 'wheel' : undefined, setup, () => el.focus());
+  };
+  // the game's page of ten keys is not for anybody any more: under the open window the game goes on to its first tab, Audio, and that is what
+  // is there when the window is shut (user 2026-12-29; it takes the game 0.7 s, too long to be done after that). A click may be lost: again
+  let goes = 0, goAt = 0;
+  const toAudio = () => {
+    const page = Atomics.load(i32, PAD_MODE) === 0 ? readFocusPage(memory.buffer) : null, now = performance.now();
+    if (!page?.items.some(x => x.kind === 'binding') || clickTimer || goes >= 5 || now < goAt) return;
+    const tab = page.items.filter(x => x.kind === 'tab').sort((a, b) => a.x - b.x)[0];
+    if (tab) { goes++; goAt = now + 1000; clickFocus(tab, page.window); }
+  };
+  menuButton.addEventListener('click', () => openWindow());
+  let onPage = false, yHeld = true, toAsk: (() => void) | null = null;
+  window.setInterval(() => {
+    const m = Atomics.load(i32, PAD_MODE), boxes = m === 0 ? readFocusPage(memory.buffer)?.items.filter(x => x.kind === 'binding') ?? [] : [], waits = boxes.find(x => x.capturing);
+    if (boxes.length && !controls.open && (!onPage || waits)) {
+      if (waits) Atomics.store(i32, 7748 >> 2, waits.id);       // a click on one of its boxes afterwards: the box lets go, the window comes
+      if (!controls.driver.kept.keyboard) {
+        const had = fromGame(boxes.map(x => { const a = word(x.id + 0x144); return [word(a + 8), word(a + 0x14) === 3 ? CODES.get(word(a + 0x1C)) ?? '' : ''] as [number, string]; }));
+        if (had) { const next = { ...controls.driver.kept, keyboard: had }; controls.use(next); saveKept(next); }
+      }
+      openWindow();
+    } else if (boxes.length) toAudio();
+    onPage = boxes.length > 0;
+    const paused = m === 1 && word(0x657424) !== 2 && (word(0x606AA4) !== 0 || word(0x606A90) !== 0) && !controls.open, y = (controls.reader.now.get('b3') ?? 0) > 0.5;
+    if (paused && y && !yHeld) openWindow();
+    yHeld = y || !paused;
+    menuButton.hidden = !paused || controls.open;
+    if (m !== 2 && toAsk && !controls.open) { toAsk(); toAsk = null; }
+    menuButton.textContent = controls.reader.pad ? 'Controls (Y)' : 'Controls';
+  }, 100);
+  // the browser shows a device to the page after its first button press: say so when it comes, and ask once whether to set up a wheel
+  window.addEventListener('gamepadconnected', e => {
+    const name = longName(e.gamepad.id), short = shortName(e.gamepad.id), kept = controls.driver.kept;
+    if (controls.open) return;
+    if (e.gamepad.mapping === 'standard' || kept.wheel && JSON.stringify(kept.wheel).includes(`"${short}#`) || kept.asked.includes(short)) { notice(`${name} is connected`); return; }
+    const ask = () => askSetup(name, yes => {
+      const next = { ...controls.driver.kept, asked: [...new Set([...controls.driver.kept.asked, short])].slice(-32) };
+      controls.use(next); saveKept(next);
+      if (yes) openWindow(true);
+    });
+    // the race would go on under the window: the question waits for the pause or the menus
+    if (Atomics.load(i32, PAD_MODE) === 2) { notice(`${name} is connected. Pause the race to set it up`); toAsk = ask; } else ask();
+  });
   window.addEventListener('gamepaddisconnected', () => notice('Gamepad disconnected'));
+}
+
+// the game's scan codes, without the bit that tells the arrows from the numeric keypad: the arrows
+const CODES = new Map(Object.entries(K).filter(([c]) => !/^Numpad([0-9]|Decimal|Enter|Divide)$|^(Pause|ControlRight|AltRight)$/.test(c)).map(([c, [scan]]) => [scan & 0x7F, c]));
+
+/** the question for a device without the standard layout: a wheel, pedals, a shifter, or a plain pad */
+function askSetup(name: string, answer: (yes: boolean) => void) {
+  document.getElementById('ctl-ask')?.remove();
+  const box = document.createElement('div'); box.id = 'ctl-ask'; box.setAttribute('role', 'status');
+  box.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:21;max-width:calc(100vw - 24px);box-sizing:border-box;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 16px;border:1px solid #3a3a3c;border-radius:8px;background:#141416;color:#e8e6e3;font:15px system-ui,sans-serif';
+  const text = document.createElement('span'), b = document.createElement('b'); b.textContent = name; text.append(b, ' is connected. Set up the wheel and pedals?'); box.append(text);
+  for (const [label, yes] of [['Set up', true], ['Later', false]] as const) {
+    const t = document.createElement('button'); t.type = 'button'; t.textContent = label;
+    t.style.cssText = `min-height:40px;padding:0 18px;border-radius:5px;border:1px solid ${yes ? '#c8102e' : '#3a3a3c'};background:${yes ? '#c8102e' : '#1e1e21'};color:#fff;font:700 15px system-ui,sans-serif;cursor:pointer`;
+    for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup']) t.addEventListener(ev, e => e.stopPropagation());
+    t.addEventListener('click', () => { box.remove(); answer(yes); });
+    box.append(t);
+  }
+  document.body.appendChild(box);
 }
 
 /** a line at the top of the page for a few seconds */
