@@ -1,4 +1,4 @@
-# UPD1: the "Updates" button of the PLAY page (2026-12-29)
+# UPD1: the "Updates" button of the PLAY page (released 2026-12-29 09:37 UTC)
 
 User 2026-12-29: many changes go out at once; a button on the main page opens a window with what was added or fixed, from top to bottom,
 **without dates**, important entries in bold. A lamp on the button: lit at a first visit and when something came out since the player last looked;

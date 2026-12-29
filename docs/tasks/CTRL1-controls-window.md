@@ -3,7 +3,7 @@
 Players could not rebind a gamepad or a wheel: the game's own Controllers page has ten keys of the keyboard and nothing else, and the page
 read every device as a standard pad. The user's decisions: one window drawn by the page over the game, in the site's dark style, for all
 devices; the whole keyboard in it; new default pad buttons and a WASD preset; direct gear keys and a clutch; phone settings without dragging buttons;
-no force feedback for now. **Status: built and tested on made-up devices, not released. No real wheel, shifter or phone has been tried.**
+no force feedback for now. **Status: released 2026-12-29 09:37 UTC, tested on made-up devices. No real wheel, shifter or phone has been tried.**
 
 ## What the player sees
 

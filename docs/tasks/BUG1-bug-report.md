@@ -14,7 +14,7 @@ User: a way to report a bug from the main page; chose the place beside PLAY, und
   Nobody is told of a new one: they wait there until somebody looks.
 - Test: `node web/tools/report_test.mjs --wasm <module folder>` (57 checks: server, window on a desktop and a phone screen; no game needed).
 
-## Attach my save (user 2026-12-29, not released yet)
+## Attach my save (user 2026-12-29, released 2026-12-29 09:37 UTC)
 
 A player reported an Evolution bug that could not be repeated; he plays without an account, so his save was only in his browser.
 

@@ -1,6 +1,6 @@
 # ERR6 - crashes in the game's own memory functions
 
-Module d6d1db53490c (release 2026-12-28 15:53 UTC). Two different crashes. Both not released yet (module b40320291e00).
+Module d6d1db53490c (release 2026-12-28 15:53 UTC). Two different crashes. Both fixed, released 2026-12-29 09:37 UTC (module 908f0c4098a5).
 A: fixed 2026-12-29. B: the game no longer dies of it, the cause itself is open.
 
 ## A. "Cop 356B German" kills the game while the race loads
