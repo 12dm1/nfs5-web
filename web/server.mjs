@@ -62,7 +62,7 @@ const ERROR_LOG = arg('error-log', '');
 // the public site: without it the page has no tool and /night-look, /night-mark are not there (and deploy/push-web.sh does not send its module)
 const NIGHT = arg('tune', '') ? (await import('./nightlook.mjs')).createNightLook(path.resolve(arg('tune', ''))) : null;
 let errorBytes = 0; try { if (ERROR_LOG) errorBytes = fs.statSync(ERROR_LOG).size; } catch { /* new */ }
-const ERROR_KEYS = { kind: 's', hint: 's', msg: 's', more: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n', secs: 'n', track: 's', up: 's' };
+const ERROR_KEYS = { kind: 's', hint: 's', msg: 's', more: 's', state: 's', adapter: 's', os: 's', gfx: 's', size: 's', stage: 's', frames: 'n', secs: 'n', track: 's', up: 's' };
 function errorLine(text) {
   let j; try { j = JSON.parse(text); } catch { return null; }
   if (!j || j.v !== 1) return null;
@@ -70,7 +70,7 @@ function errorLine(text) {
   for (const [k, t] of Object.entries(ERROR_KEYS)) {
     const v = j[k];
     if (t === 'n' && Number.isFinite(v)) o[k] = v;
-    else if (t === 's' && typeof v === 'string') o[k] = v.replace(/[^\w .,;()\/:@+#<>=-]/g, '').slice(0, k === 'msg' || k === 'more' ? 300 : 200);
+    else if (t === 's' && typeof v === 'string') o[k] = v.replace(/[^\w .,;()\/:@+#<>=-]/g, '').slice(0, k === 'state' || k === 'msg' ? 400 : k === 'more' ? 300 : 200);
   }
   return JSON.stringify(o) + '\n';
 }

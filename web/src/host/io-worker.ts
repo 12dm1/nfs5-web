@@ -459,6 +459,8 @@ async function saveTrouble(what: string, err: unknown, again = false): Promise<b
   if (!troubleTold) { troubleTold = true; (self as unknown as Worker).postMessage({ t: 'save-trouble', error: `${name}: ${(err as Error)?.message ?? err}` }); }
   return false;
 }
+/** the page hears of a save that was not kept */
+const tellLost = (path: string) => { if (!inMemory()) (self as unknown as Worker).postMessage({ t: 'lost', path }); };
 /** whether this worker's save folder is gone (keys() of a folder deleted under its handle answers NotFoundError, in
  *  Chrome and Firefox alike) */
 async function saveGone(): Promise<boolean> {
@@ -675,6 +677,7 @@ interface Fd {
   node?: DNode;                                   // /data
   sh?: FileSystemSyncAccessHandle; dh?: FileSystemDirectoryHandle; fh?: FileSystemFileHandle;   // /save
   wrote?: boolean;                                // /save: written or truncated since it was opened
+  bad?: boolean;                                  // /save: a write the browser did not take, or not whole (no room)
   gen?: number;                                   // /save: rootGen when it was opened
   end?: number;                                   // /save: its size as this fd made it (a deleted file's getSize() reads 2^64-1)
   preopen?: string; dirents?: { name: string; type: number; ino: number }[];
@@ -755,10 +758,10 @@ async function op(o: Op, a: bigint[], again = false): Promise<number> {
       if (e.kind && oflags & 4) return E.EXIST;
       let fh: FileSystemFileHandle;
       try { fh = e.kind ? e.h as FileSystemFileHandle : await e.parent.getFileHandle(e.name, { create: true }); }
-      catch (err) { return await saveTrouble('a file of the save folder could not be made', err, again) ? op(o, a, true) : E.IO; }
+      catch (err) { if (await saveTrouble('a file of the save folder could not be made', err, again)) return op(o, a, true); tellLost(rel); return E.IO; }
       let sh: FileSystemSyncAccessHandle;
       try { sh = await (fh as any).createSyncAccessHandle({ mode: 'readwrite-unsafe' }); }
-      catch (err) { return await saveTrouble('a file of the save folder could not be opened', err, again) ? op(o, a, true) : E.ACCES; }
+      catch (err) { if (await saveTrouble('a file of the save folder could not be opened', err, again)) return op(o, a, true); if (oflags & 9) tellLost(rel); return E.ACCES; }
       if (oflags & 8) sh.truncate(0);
       const fd = allocFd({ mount: 'save', kind: 'file', path: rel, pos: 0, append: !!(fdflags & 1), sh, fh, wrote: !!(oflags & 8), gen: rootGen,
         end: oflags & 8 ? 0 : sh.getSize() });
@@ -777,15 +780,15 @@ async function op(o: Op, a: bigint[], again = false): Promise<number> {
           const n = f.end ?? 0, b = new Uint8Array(n);
           bytes = n > 0 && f.sh.read(b, { at: 0 }) === n ? b : null;
         } catch { bytes = null; }
-        try { f.sh.flush(); f.sh.close(); } catch (e) { if (!away) throw e; }
+        try { f.sh.flush(); f.sh.close(); } catch (e) { if (!away) { if (f.wrote || f.bad) tellLost(f.path); throw e; } }
         if (away) lost = !await salvage(f.path, bytes);
       }
       fds.delete(n(0));
       // posted before the call returns, so the page hears of a save before the game can exit after it; never for one
       // that went with a deleted folder (no "Progress saved" for it)
       if (inMemory()) { /* playing without saving: the page has nothing to keep or send */ }
-      else if (f.wrote && !lost) (self as unknown as Worker).postMessage({ t: 'saved', path: f.path });
-      else if (lost) (self as unknown as Worker).postMessage({ t: 'lost', path: f.path });
+      else if (lost || f.bad) tellLost(f.path);
+      else if (f.wrote) (self as unknown as Worker).postMessage({ t: 'saved', path: f.path });
       return 0;
     }
     case Op.FdRead: case Op.FdPread: {
@@ -808,7 +811,8 @@ async function op(o: Op, a: bigint[], again = false): Promise<number> {
       const src = iovs(n(1), n(2)), pw = o === Op.FdPwrite;
       if (f.mount === 'dev') { dv().setUint32(pw ? n(4) : n(3), src.reduce((a, x) => a + x.len, 0), true); return 0; }
       let pos = pw ? n(3) : (f.append ? f.sh!.getSize() : f.pos), put = 0;
-      for (const s of src) { const k = f.sh!.write(u8().slice(s.ptr, s.ptr + s.len), { at: pos }); pos += k; put += k; }
+      try { for (const s of src) { const k = f.sh!.write(u8().slice(s.ptr, s.ptr + s.len), { at: pos }); pos += k; put += k; if (k < s.len) f.bad = true; } }
+      catch (e) { if (!f.bad) note(`[save] a write of ${f.path} failed: ${(e as Error)?.name}: ${(e as Error)?.message ?? e}`); f.bad = true; return (e as Error)?.name === 'QuotaExceededError' ? E.NOSPC : E.IO; }
       if (put) { f.wrote = true; f.end = Math.max(f.end ?? 0, pos); }
       if (!pw) f.pos = pos;
       dv().setUint32(pw ? n(4) : n(3), put, true); return 0;

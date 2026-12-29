@@ -4,6 +4,8 @@
 // and requestAnimationFrame are wrapped: the exception is noted with its stack and thrown on as before. Other browsers are left as they are.
 // Sent with it: whose scripts are in the page (how many, no names), the last thing the player did (its kind, no key or text), the
 // app the browser is, and 5 s later whether the game still draws.
+import { raceLine } from './gamestate';
+
 const last = { what: '', at: 0 };
 let caught: { where: string; text: string; at: number } | null = null;
 
@@ -56,10 +58,32 @@ export function crashText(tid: number, msg: string, stack: string): string {
 }
 /** the last things the game said about itself. Lines about saves and files are left out: they have the player's name in them */
 const said: string[] = [];
-export function gameSaid(s: string): void {
-  for (const l of s.split('\n')) if (/^\*\*\*|^\s*\[(overlay|career|lastcar|daytime|watchdog|com|snd|mem)\] \w|\[guest\] (using track|Loading track|Sim De-init|FINAL)/.test(l) && !/sav(e|ing)|[\\/]\w+[\\/]/i.test(l)) { said.push(l.trim().slice(0, 70)); if (said.length > 5) said.shift(); }
+let same = 1, box: string[] | null = null;
+function say(s: string): void {
+  if (said.length && said[said.length - 1].replace(/ x\d+$/, '') === s) { said[said.length - 1] = `${s} x${++same}`; return; }      // the same box a hundred times is one line
+  same = 1; said.push(s); if (said.length > 5) said.shift();
 }
-export const lastSaid = (): string => said.join(' | ');
+/** a message box of the game (runtime/win32.c prints it, the player never sees it), its lines as one. Of one about a save only the function's name is kept */
+function boxText(lines: string[]): string {
+  const text = lines.filter(l => !/^\s*title: /.test(l)).map(l => l.replace(/^\s*text : /, '').trim()).filter(Boolean).join(' ');
+  return 'box: ' + (/\.(sav|hud|lst|gho)\b|savedata/i.test(text) ? text.split(/ - |[\\/"':]/)[0] : text).slice(0, 150);
+}
+let onGuard: (line: string) => void = () => {};
+/** ERR6: the module kept the game from a crash ("[guard] ..."): the page reports it all the same */
+export const guardTo = (f: (line: string) => void): void => { onGuard = f; };
+export function gameSaid(s: string): void {
+  for (const l of s.split('\n')) {
+    if (/^\*\*\* GUEST MESSAGEBOX/.test(l)) { box = []; continue; }
+    if (box) {
+      if (/^\*\*\*/.test(l) || box.length > 7) { say(boxText(box)); box = null; } else box.push(l);
+      continue;
+    }
+    if (/^\s*\[race\] kind /.test(l)) raceLine(l);
+    else if (/^\s*\[guard\] /.test(l)) onGuard(l.replace(/^\s*\[guard\] /, ''));
+    else if (/^\*\*\*|^\s*\[(overlay|career|lastcar|daytime|watchdog|com|snd|mem)\] \w|\[guest\] (using track|Loading track|Sim De-init|FINAL)/.test(l) && !/sav(e|ing)|[\\/]\w+[\\/]/i.test(l)) say(l.trim().slice(0, 70));
+  }
+}
+export const lastSaid = (): string => said.join(' | ').slice(-300);
 
 /** the app around the page: every browser of an iPhone is WebKit, and an app's own window adds scripts of its own */
 function app(): string {

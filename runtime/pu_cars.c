@@ -165,3 +165,90 @@ void sub_00435460(CPU *restrict c){
     if (logs > 0){ logs--; fprintf(stderr, "[cars] lap line: %d racers, largest gap %d, fast %d\n", n, best, g_mem[out_fast]); }
     POP32(c->eip);
 }
+
+/* ERR6: "Cop 356B German" killed the game while a race loaded, for everyone in the room (docs/findings/ERR6-damaged-game-memory.md).
+ * Its list of texture pages, the stock cop356_german.tpg, gives pages 8 and 9 (the driver's suit and head) as 32x32 and 64x64,
+ * the pages 8 and 9 of the cars with 11 pages; the pictures drawn into them are 128x128, and the game does not look: the heap
+ * behind the page was overwritten.  The five other police cars, 9 pages too, have 128x128 in 1555 there: the same here.
+ * Two readers: 00442790 (the car is loaded) at 00442A7F and 00442D50 (its pages are drawn again) at 00442F83, both after width,
+ * height and bpp are in their locals; edi = the page, from 1. */
+void pu_cop_pages(CPU *c, int again){
+    const uint32_t pages = c->ebp - (again ? 0x14u : 0x18u), w = c->ebp - (again ? 0x0Cu : 0x20u), h = c->ebp - (again ? 0x18u : 0x2Cu), bpp = c->ebp - (again ? 0x08u : 0x14u);
+    if (MR32(pages) != 9 || (c->edi != 8 && c->edi != 9) || MR32(w) >= 128) return;
+    static int said; if (!said++) fprintf(stderr, "[cars] texture page %u of a police car: %ux%u -> 128x128\n", c->edi, MR32(w), MR32(h));
+    MR32(w) = 128; MR32(h) = 128; MR32(bpp) = 1555;
+}
+
+/* ERR6, for the crash reports: which cars a race loads, told before the first of them is read.  The page keeps the line (web/src/gamestate.ts):
+ * kind = 006573E8 (0 a quick race, 3 online, 4 the Evolution, 9 Factory Driver; all of them: pu_online.c), mode = 00657408 (the MODE combo), own = this player's car:
+ * its model file and its number in the car list; then the other cars' model files */
+#define RACE_KIND 0x006573E8u
+#define RACE_MODE 0x00657408u
+#define RACE_OWN  0x0065741Cu
+#define INFO_FILE 0x228u
+void sub_00411130_orig(CPU *);
+void sub_00411130(CPU *restrict c){              /* makes the race's car objects and loads their models */
+    const uint32_t n = MR32(CARS_NUMCARS), own = MR32(RACE_OWN);
+    char line[400]; int o = snprintf(line, sizeof line, "[race] kind %u mode %u cars %u own ", MR32(RACE_KIND), MR32(RACE_MODE), n);
+    if (own < CARS_MAX) o += snprintf(line + o, sizeof line - o, "%.15s no %u with", (const char *)g_mem + CARS_INFO + own * CARS_INFO_STRIDE + INFO_FILE, MR32(CARS_INFO + own * CARS_INFO_STRIDE));
+    for (uint32_t i = 0; i < n && i < CARS_MAX && o < (int)sizeof line - 20; i++)
+        if (i != own) o += snprintf(line + o, sizeof line - o, " %.15s", (const char *)g_mem + CARS_INFO + i * CARS_INFO_STRIDE + INFO_FILE);
+    fprintf(stderr, "%s\n", line);
+    sub_00411130_orig(c);
+}
+
+/* ERR6 B: a player's game died four times in a row when a car's damage was drawn (docs/findings/ERR6-damaged-game-memory.md).
+ * 00448010 (this = the list {count, entries of 12 bytes: page, ...}, pages, damage levels; ret 8) takes each page's picture (page +18h -> +8 ->
+ * +14h), lays a window over it (005345A0) and draws the damage there.  005345A0 does not look whether the window was made: with the picture gone or its
+ * size spoilt the next step reads at -0Eh.  Here each page is looked at first; one that would break is left as it is (the car keeps the damage it
+ * showed), the others are drawn, and the page (web/src/errtrace.ts) sends what was wrong with it. */
+uint32_t pu_guest_call(CPU *c, uint32_t fn, uint32_t ecx, const uint32_t *args, int n);
+int pu_guest_readable(uint32_t a);
+#define guest_call pu_guest_call
+#define guest_readable pu_guest_readable
+static const char *page_broken(CPU *c, uint32_t list, uint32_t pages, uint32_t page, uint32_t *tex, uint32_t *pic){
+    *tex = *pic = 0;
+    const uint32_t car = list - 0x98u;           /* the list lies in the car's texture object: +78h, +7Ch = its pages' begin and end */
+    if (page > 255u || (MR32(car + 0x78u) == pages && page >= (MR32(car + 0x7Cu) - pages) / 0x34u)) return "no such page";
+    const uint32_t pg = pages + page * 0x34u, holder = MR32(pg + 0x18u), clean = MR32(pg + 0x10u);
+    if (!holder || !guest_readable(holder)) return "no texture object";
+    *tex = MR32(holder + 8u);
+    if (!*tex || !guest_readable(*tex)) return "no texture";
+    *pic = MR32(*tex + 0x14u);
+    if (!*pic || !guest_readable(*pic)) return "no picture";
+    const uint32_t w = MR16(*pic + 4u), h = MR16(*pic + 6u);
+    if (!w || !h || w > 2048u || h > 2048u || !guest_readable(*pic + 0x10u + w * h)) return "a wrong size";
+    if (clean && (!guest_readable(clean) || !MR32(clean + 0x28u) || !guest_readable(MR32(clean + 0x28u)))) return "no clean copy";
+    const uint32_t a[4] = { w, h, MR8(0x005DE890u + (MR32(*pic) & 0x7Fu)), 0x10u };      /* as 005345A0 asks for its window */
+    const uint32_t win = guest_call(c, 0x00535950u, 0, a, 4);
+    if (!win) return "no memory for the window";
+    guest_call(c, 0x00533F80u, 0, &win, 1);
+    return NULL;
+}
+void sub_00448010_orig(CPU *);
+void sub_00448010(CPU *restrict c){
+    const uint32_t list = c->ecx, pages = MR32(c->esp + 4u), levels = MR32(c->esp + 8u), n = MR32(list), ent = MR32(list + 4u);
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < n && i < 32u; i++){
+        uint32_t tex, pic; const char *why = page_broken(c, list, pages, MR32(ent + 12u * i), &tex, &pic);
+        if (!why) continue;
+        bad |= 1u << i;
+        static int said; if (said++ >= 4) continue;
+        const uint32_t car = MR32(list - 0x98u + 0xF4u), info = car && guest_readable(car) ? MR32(car + 0x558u) : 0u;
+        char line[420]; int o = snprintf(line, sizeof line, "[guard] damage not drawn: %s, page %u of %u, car %.15s, texture %08x", why, MR32(ent + 12u * i),
+            (MR32(list - 0x98u + 0x7Cu) - pages) / 0x34u, info && guest_readable(info) ? (const char *)g_mem + info + INFO_FILE : "?", tex);
+        if (tex && guest_readable(tex)) for (uint32_t k = 0; k < 0x30u; k += 4u) o += snprintf(line + o, sizeof line - o, " %x", MR32(tex + k));
+        o += snprintf(line + o, sizeof line - o, ", picture %08x", pic);
+        if (pic && guest_readable(pic)) for (uint32_t k = 0; k < 0x10u; k += 4u) o += snprintf(line + o, sizeof line - o, " %x", MR32(pic + k));
+        fprintf(stderr, "%s\n", line);
+    }
+    c->ecx = list;
+    if (!bad){ sub_00448010_orig(c); return; }
+    for (uint32_t i = 0; i < n && i < 32u; i++) if (!(bad >> i & 1u)){       /* the good ones one by one, through here again */
+        const uint32_t a[2] = { pages, levels };
+        MR32(list) = 1u; MR32(list + 4u) = ent + 12u * i;
+        guest_call(c, 0x00448010u, list, a, 2);
+    }
+    MR32(list) = n; MR32(list + 4u) = ent;
+    POP32(c->eip); c->esp += 8u;
+}

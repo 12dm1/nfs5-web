@@ -439,6 +439,7 @@ void sub_004152e0(CPU *restrict c){      /* the race loop: its screens are the r
     if (MR32(0x00657424u) == 2u) pursuit_places();                       /* the replay: 00426A80 opens the results at its start */
     { void pu_lastcar_flush(void); pu_lastcar_flush(); }
     g_race_depth++;
+    { void pu_career_raced(void); pu_career_raced(); }
     sub_004152e0_orig(c);
     g_race_depth--;
     { void pu_race_camera_end(CPU *c); pu_race_camera_end(c); }
@@ -466,6 +467,7 @@ static int guest_readable(uint32_t a){
     return a >= 0x10000u;
 #endif
 }
+int pu_guest_readable(uint32_t a){ return guest_readable(a); }
 /* The stick is direct, while keyboard steering eases toward full lock: car+558 is the driver record, +14 "digital steering". Not in
  * network races, the other side keeps its own copy of the flag. */
 static uint32_t g_steer_driver; static int g_steer_digital, g_steer_direct;
@@ -649,6 +651,56 @@ static int cam_row(int camera){ return camera == 7 ? 3 : camera >= 0 && camera <
 #define PLAYER_NAME    0x00691DC8u     /* the profile in use (00501270) */
 static int g_options_open, g_options_save;
 uint32_t host_key_box(void) __attribute__((weak));      /* runtime/web/input_web.c */
+/* SAVE1: the same for the Evolution. The game applies a race's money, damage and progress in memory only (004EDD00, after the frontend
+ * has loaded the profile again) and writes the profile when the next race starts or the game is left by its own exit: a tab closed after
+ * a race lost that race, and what was bought, sold or repaired since. The profile is saved at the frontend's first tick after a race of
+ * the Evolution, and in the menus a moment after its money, its number of cars or what is asked for one changed (a shop's handler does
+ * it in one go, between two ticks; a few clicks in a row are one save). CAREER_SAVE=0 turns it off. */
+#define CAREER_CASH    0x00691D90u
+#define CAREER_CARS    0x00691DF8u     /* the garage: a pointer to a vector (begin, end) */
+#define CAR_ASKED      0x68Cu          /* a car of the garage: the price asked for it; on the market */
+#define CAR_ON_SALE    0x691u
+#define CAREER_CALM    20              /* ticks without another change before a save */
+static int g_career_race, g_career_calm;       /* a race of the Evolution was run; ticks left to the save */
+static char g_career_name[40]; static uint32_t g_career_had[3];
+static void career_now(uint32_t *now){         /* the money, the number of cars, what is asked for those on the market (0050FCB0) */
+    const uint32_t v = MR32(CAREER_CARS), ok = v && guest_readable(v), p = ok ? MR32(v) : 0u, n = ok ? (MR32(v + 4u) - p) / 4u : 0u;
+    now[0] = MR32(CAREER_CASH); now[1] = n; now[2] = 0u;
+    if (n < 256u && guest_readable(p)) for (uint32_t i = 0; i < n; i++){
+        const uint32_t car = MR32(p + 4u * i);
+        if (car && guest_readable(car)) now[2] = now[2] * 31u + MR32(car + CAR_ASKED) + (MR8(car + CAR_ON_SALE) ? 1u : 0u);
+    }
+}
+/* the current player's profile as the game writes it; what was still to be saved is in it */
+static void save_profile(CPU *c){
+    g_career_race = g_career_calm = 0; career_now(g_career_had);
+    guest_call(c, SAVE_PROFILE, 0, NULL, 0);
+}
+void pu_career_raced(void){ if (MR32(0x006573E8u) == 4u && MR32(0x00657424u) != 2u) g_career_race = 1; }     /* not its replay */
+/* the frontend's tick, behind the options' and the camera's own saves */
+void pu_career_save(CPU *c){
+    static int on = -1; if (on < 0){ const char *e = getenv("CAREER_SAVE"); on = !(e && *e == '0'); }
+    if (!on || g_race_depth > 0) return;
+    const char *name = (const char *)g_mem + PLAYER_NAME;
+    if (!*name) return;
+    uint32_t now[3]; career_now(now);
+    if (strncmp(g_career_name, name, sizeof g_career_name - 1)){           /* another player: what he has is what was loaded */
+        snprintf(g_career_name, sizeof g_career_name, "%s", name);
+        memcpy(g_career_had, now, sizeof now); g_career_race = g_career_calm = 0; return;
+    }
+    /* no car at all: a career just begun (the game has written that itself), or the empty one the game holds when a profile could not be
+     * read: that one must never be written over the player's file */
+    if (!now[1]){ memcpy(g_career_had, now, sizeof now); g_career_race = g_career_calm = 0; return; }
+    const int race = g_career_race;
+    if (!race){
+        if (memcmp(now, g_career_had, sizeof now)){ memcpy(g_career_had, now, sizeof now); g_career_calm = CAREER_CALM; return; }
+        if (!g_career_calm || --g_career_calm) return;
+    }
+    const uint32_t acc = CAM_SLOT1;
+    if (!guest_call(c, FIND_ACCESSOR, 0, &acc, 1)){ if (!race) g_career_calm = 1; return; }     /* the settings a save holds are not there yet */
+    save_profile(c);
+    fprintf(stderr, "[career] profile saved after %s\n", race ? "a race" : "a change in the garage");
+}
 void pu_options_cmd(const char *cmd){          /* every menu command (runtime/pu_pur.c 0050D6D0), before the game's handler */
     if (!strcmp(cmd, "OPTIONS")) g_options_open = 1;
     else if (g_options_open && !strcmp(cmd, "GOBACK")){ g_options_open = 0; g_options_save = 1; }
@@ -660,7 +712,7 @@ void pu_race_camera_fe(CPU *c){
     if (box && g_race_depth <= 0 && guest_readable(box) && MR32(box) == 0x005BAC84u && (MR32(box + 0x10Cu) & 0x40u)) guest_call(c, 0x004C7DA0u, box, NULL, 0);
     if (g_options_save && g_race_depth <= 0){
         g_options_save = 0;
-        if (MR8(PLAYER_NAME)) guest_call(c, SAVE_PROFILE, 0, NULL, 0);
+        if (MR8(PLAYER_NAME)) save_profile(c);
         fprintf(stderr, "[options] left: profile saved\n");
     }
     if (g_cam_pick < 0 || g_race_depth > 0) return;
@@ -697,7 +749,7 @@ void pu_race_camera_fe(CPU *c){
         if (had[i] != want[i]) guest_call(c, MR32(CAM_VTABLE + 0x2C), acc[i], &v, 1);
         if ((int)MR32(acc[i] + 0x18) != want[i]){ fprintf(stderr, "[camera] Camera.%d did not take %d: not saved\n", i + 1, want[i]); return; }
     }
-    guest_call(c, SAVE_PROFILE, 0, NULL, 0);
+    save_profile(c);
     fprintf(stderr, "[camera] picked in the race: camera %d; the profile's cameras %d,%d,%d,%d -> %d,%d,%d,%d, profile saved\n",
             pick, had[0], had[1], had[2], had[3], want[0], want[1], want[2], want[3]);
 }

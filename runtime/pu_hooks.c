@@ -34,6 +34,7 @@ void pu_car_lod_record(CPU *c);
 void pu_pad_input(void);
 void pu_race_camera(CPU *c);
 void pu_race_camera_fe(CPU *c);
+void pu_career_save(CPU *c);
 void pu_pad_impact(CPU *c);
 void pu_hud_mode(void);
 void pu_hud_preview(CPU *c, int height);
@@ -120,7 +121,9 @@ int pu_hook(CPU *c, uint32_t ip){
     case 0x40C8DAu: hs_ai_throttle(g_mem + c->esi); return 1;
     case 0x41041Eu: { void pu_ghost_tick(CPU *), pu_netrace_skid(uint32_t); pu_netrace_skid(c->esi); pu_ghost_tick(c); } stuck_check(c); return 1;
     case 0x443124u: { void pu_ghost_draw(CPU *); pu_ghost_draw(c); } return 1;      /* GHOST1: a ghost blinks (pu_ghost.c) */
-    case 0x4D2B80u: pu_demo_tick(c); { void pu_lastcar_tick(CPU *); pu_lastcar_tick(c); } pu_race_camera_fe(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
+    case 0x442A7Fu: { void pu_cop_pages(CPU *, int); pu_cop_pages(c, 0); } return 1;      /* ERR6: a police car's texture pages (pu_cars.c) */
+    case 0x442F83u: { void pu_cop_pages(CPU *, int); pu_cop_pages(c, 1); } return 1;
+    case 0x4D2B80u: pu_demo_tick(c); { void pu_lastcar_tick(CPU *); pu_lastcar_tick(c); } pu_race_camera_fe(c); pu_career_save(c); nettest_hook(c, ip); return 1;    /* the frontend's tick */
     case 0x4D3D00u: nettest_hook(c, ip); return 1;
     case 0x4BA2B4u: { void pu_lobby_row(CPU *); pu_lobby_row(c); } return 1;        /* HPNET1: the state of a game in the online list */
     case 0x4FA3A2u: c->ecx += pu_daytime_table(c->ebx); return 1;      /* TOD3: the knockout's table, its lines between the columns */
