@@ -4,11 +4,14 @@
 // text (textContent), never as markup.
 import { api, ago, CloudError, deviceLabel, type Me } from './cloud/api';
 import { HUD_SIZES, MODS, readHud, readMods, saveMods } from './mods';
+import { zip } from './cloud/zip';
+import { UPDATES, whatsNew } from './updates';
 import { downloadZip, filesOfZip, keepLocalBackup, localBackups, profilesIn, readLocal, readLocalBackup, restoreLocal, withGameLock } from './cloud/sync';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const SAVE_DIR = 'save';
 const NOASK = 'nfs5.cloud.noask';
+const UPD_SEEN = 'nfs5.updates';         // UPD1: the newest block of the "Updates" window this browser opened
 const store = {
   get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ } },
@@ -125,12 +128,38 @@ play.addEventListener('click', async ev => {
   label();
 }
 
+// ------------------------------------------------------------------------------------------- updates ----
+// UPD1: "Updates" beside PLAY: the list of updates.ts. Its lamp: lit at a first visit and after a release with a new block, until the window opens
+{
+  const dlg = $<HTMLDialogElement>('dlg-upd'), open = $('upd'), list = $('upd-list'), { marks } = whatsNew(store.get(UPD_SEEN));
+  const lamp = (lit: boolean) => { $('upd-lamp').hidden = !lit; if (lit) open.setAttribute('aria-label', 'Updates, there is something new'); else open.removeAttribute('aria-label'); };
+  list.replaceChildren(...UPDATES.flatMap(({ n, items }) => items.map(t => {
+    const hot = t.startsWith('* '), c = [hot ? 'hot' : '', n > marks ? 'fresh' : ''].filter(Boolean).join(' ');
+    return el('li', { class: c || false }, hot ? el('b', {}, t.slice(2)) : t);
+  })));
+  open.addEventListener('click', () => {
+    store.set(UPD_SEEN, String(UPDATES[0].n));
+    lamp(false);
+    dlg.showModal();
+    list.scrollTop = 0;
+  });
+  // a click beside the window shuts it (its own edge is the dialog element, too)
+  dlg.addEventListener('click', ev => {
+    const r = dlg.getBoundingClientRect();
+    if (ev.target === dlg && (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom)) dlg.close();
+  });
+  const look = () => lamp(whatsNew(store.get(UPD_SEEN)).lit);
+  addEventListener('storage', ev => { if (ev.key === UPD_SEEN) look(); });          // opened in another tab
+  look();
+}
+
 // ---------------------------------------------------------------------------------------------- bugs ----
 // BUG1: "Report a bug" beside PLAY: the player's words, an optional contact and the facts the window lists, to web/cloud/reports.mjs
 {
   const dlg = $<HTMLDialogElement>('dlg-bug'), text = $<HTMLTextAreaElement>('bug-text'), contact = $<HTMLInputElement>('bug-contact');
   const err = $('bug-err'), send = $<HTMLButtonElement>('bug-go');
-  let facts: Record<string, string> = {};
+  const save = $<HTMLInputElement>('bug-save'), SAVE_MAX = 640 << 10;             // as web/cloud/reports.mjs
+  let facts: Record<string, string> = {}, packed: Uint8Array | null = null;
   /** the graphics card as WebGL names it ("ANGLE (NVIDIA, NVIDIA GeForce ...)"), else what WebGPU tells */
   async function graphics(): Promise<string> {
     try {
@@ -155,16 +184,35 @@ play.addEventListener('click', async ev => {
       processor: `${n.hardwareConcurrency || '?'} threads${n.deviceMemory ? `, ${n.deviceMemory} GB or more memory` : ''}`,
       mods: (off.length ? `off: ${off.join(', ')}` : 'all on') + (readHud() === HUD_SIZES[0] ? '' : `, HUD size: ${readHud().name}`),
     };
-    const list = { ...facts, 'game version': 'added by the server', ...(me?.user ? { account: me.user } : {}) };
-    $('bug-facts').replaceChildren(...Object.entries(list).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+    list();
   }
+  function list() {
+    const all = { ...facts, 'game version': 'added by the server', ...(me?.user ? { account: me.user } : {}), ...(save.checked ? { save: $('bug-save-note').textContent ?? '' } : {}) };
+    $('bug-facts').replaceChildren(...Object.entries(all).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+  }
+  /** the saves of this browser, packed when the window opens: the switch is there only when there is a profile to send. Never on by itself */
+  async function pack() {
+    packed = null;
+    try {
+      const files = await readLocal(SAVE_DIR), n = profilesIn(files), z = n ? await zip(files) : null;
+      if (z && z.length <= SAVE_MAX) {
+        packed = z;
+        $('bug-save-note').textContent = `${plural(n, 'player')} from this browser, ${Math.ceil(z.length / 1024)} KB: names, careers, garages, settings`;
+      }
+    } catch { /* no saves to be read here */ }
+    if (!packed) save.checked = false;
+    $('bug-save-row').hidden = !packed;
+    if (facts.device) list();
+  }
+  const base64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s); };
+  save.addEventListener('change', list);
   const view = (done: boolean) => { $('bug-form').hidden = done; $('bug-done').hidden = !done; };
   $('bug').addEventListener('click', () => {
     err.textContent = '';
     view(false);
     dlg.showModal();                       // what was typed before a Close is still there
     text.focus();
-    void collect();
+    void collect(); void pack();
   });
   $('bug-ok').addEventListener('click', () => dlg.close());
   $('bug-form').addEventListener('submit', async ev => {
@@ -174,8 +222,10 @@ play.addEventListener('click', async ev => {
     send.disabled = true;
     try {
       if (!facts.device) await collect();
-      $('bug-id').textContent = await api.report(text.value, contact.value, facts);
-      text.value = '';
+      const wanted = save.checked && packed, r = await api.report(text.value, contact.value, facts, wanted ? base64(wanted) : undefined);
+      $('bug-id').textContent = r.id;
+      $('bug-saved').textContent = !wanted ? '' : r.save ? ' Your save is attached.' : ' Your save could not be kept this time.';
+      text.value = ''; save.checked = false;
       view(true);
       $('bug-ok').focus();
     } catch (e) { err.textContent = errText(e); }

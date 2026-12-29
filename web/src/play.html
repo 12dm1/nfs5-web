@@ -35,6 +35,12 @@
           color: var(--fg); font: 700 15px system-ui, sans-serif; padding: 10px 14px; cursor: pointer; transition: border-color .12s, color .12s; }
   #side button:hover, #side button:focus-visible { border-color: var(--yellow); color: var(--yellow); outline: none; }
   #side svg { flex: none; }
+  /* UPD1: the lamp of "Updates" */
+  #upd { position: relative; }
+  #upd-lamp { position: absolute; top: -6px; right: -6px; width: 10px; height: 10px; border: 2px solid var(--bg); border-radius: 50%; background: var(--yellow); box-shadow: 0 0 10px 2px rgba(255, 204, 0, .7); animation: lamp 2.4s ease-in-out infinite; }
+  #upd-lamp[hidden] { display: none; }
+  @keyframes lamp { 50% { opacity: .55; } }
+  @media (prefers-reduced-motion: reduce) { #upd-lamp { animation: none; } }
   #mods small { color: var(--yellow); font-weight: 600; font-size: 13px; }
   #mods small:empty { display: none; }
   @media (max-width: 620px) { #start { grid-template-columns: 1fr; justify-items: center; } #play, #side { grid-column: 1; justify-self: center; } #side { flex-direction: row; flex-wrap: wrap; justify-content: center; } }
@@ -157,6 +163,7 @@
   #f-back[hidden] { display: none; }
   /* MODS1: a switch per mod */
   dialog label.sw { display: flex; gap: 16px; align-items: center; justify-content: space-between; margin: 0; padding: 14px 0; border-top: 1px solid #222225; color: var(--fg); font-size: 15px; cursor: pointer; }
+  dialog label.sw[hidden] { display: none; }
   dialog label.sw b { display: block; font-weight: 700; }
   dialog label.sw small { display: block; margin-top: 2px; }
   dialog label.sw input { appearance: none; flex: none; position: relative; width: 46px; height: 26px; margin: 0; border-radius: 13px; background: #3a3a3c; cursor: pointer; transition: background .12s; }
@@ -166,6 +173,15 @@
   dialog label.sw:has(input:disabled) { cursor: default; color: var(--dim); }
   dialog label.sw input:disabled { opacity: .4; cursor: default; }
   dialog label.sw select { flex: none; width: auto; margin: 0; padding: 7px 10px; border: 1px solid #3a3a3c; border-radius: 6px; background: #1d1d20; color: var(--fg); font: 600 14px system-ui, sans-serif; cursor: pointer; }
+  /* UPD1: the list scrolls, the title stays */
+  #dlg-upd { padding: 24px 0 0; max-height: min(720px, calc(100vh - 32px)); max-height: min(720px, calc(100dvh - 32px)); }
+  #dlg-upd[open] { display: flex; flex-direction: column; }
+  #dlg-upd h2 { margin: 0 24px 14px; }
+  #upd-list { list-style: none; margin: 0; padding: 0 24px 14px; overflow-y: auto; border-top: 1px solid #222225; outline: none; }
+  #upd-list li { position: relative; padding: 10px 0; border-bottom: 1px solid #222225; color: #c3c0bc; }
+  #upd-list li:last-child { border-bottom: 0; }
+  #upd-list b { color: #fff; font-weight: 700; }
+  #upd-list li.fresh::before { content: ""; position: absolute; left: -14px; top: 17px; width: 7px; height: 7px; border-radius: 50%; background: var(--yellow); }
   dialog .inline { display: flex; gap: 8px; align-items: flex-end; }
   dialog .inline input { flex: 1; }
 </style>
@@ -177,6 +193,7 @@
   <div id="start">
     <a id="play" href="/game">PLAY</a>
     <div id="side">
+      <button id="upd" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>Updates<span id="upd-lamp" hidden></span></button>
       <button id="mods" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.7l-2-3.4a.5.5 0 0 0-.6-.2l-2.5 1a7.4 7.4 0 0 0-1.7-1l-.4-2.7a.5.5 0 0 0-.5-.4h-4a.5.5 0 0 0-.5.4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.4a.5.5 0 0 0 .1.7L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.7l2 3.4c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.7c0 .2.2.4.5.4h4c.3 0 .5-.2.5-.4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.4a.5.5 0 0 0-.1-.7zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Mods<small id="mods-n"></small></button>
       <button id="bug" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0zM12 9v10M4 13h4M16 13h4M5 7l3 2.5M19 7l-3 2.5M5 20l3-3M19 20l-3-3M9 4l1.5 2M15 4l-1.5 2"/></svg>Report a bug</button>
     </div>
@@ -252,6 +269,11 @@
     <button type="submit" class="btn primary">Save</button>
   </form>
 </dialog>
+<dialog id="dlg-upd" class="wide" aria-labelledby="upd-h">
+  <button type="button" class="x" data-close aria-label="Close">×</button>
+  <h2 id="upd-h">Updates</h2>
+  <ul id="upd-list" tabindex="0" autofocus></ul>
+</dialog>
 <dialog id="dlg-bug" aria-labelledby="bug-h">
   <button type="button" class="x" data-close aria-label="Close">&times;</button>
   <h2 id="bug-h">Report a bug</h2>
@@ -260,12 +282,13 @@
     <textarea id="bug-text" maxlength="4000" required></textarea>
     <label for="bug-contact">How can we answer you? (optional)</label>
     <input type="text" id="bug-contact" maxlength="120" autocomplete="off" placeholder="e-mail, Discord, Telegram...">
+    <label class="sw" id="bug-save-row" hidden><span><b>Attach my save</b><small id="bug-save-note"></small></span><input type="checkbox" id="bug-save"></label>
     <details><summary>Sent along with it</summary><dl id="bug-facts"></dl></details>
     <p id="bug-err" class="err" role="alert"></p>
     <button type="submit" class="btn primary" id="bug-go">Send</button>
   </form>
   <div id="bug-done" hidden>
-    <p>Thank you! Your report is sent, its number is <b id="bug-id"></b>.</p>
+    <p>Thank you! Your report is sent, its number is <b id="bug-id"></b>.<span id="bug-saved"></span></p>
     <button type="button" class="btn primary" id="bug-ok">Close</button>
   </div>
 </dialog>
