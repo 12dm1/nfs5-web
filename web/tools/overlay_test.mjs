@@ -1,7 +1,7 @@
 // ON3: the online overlay with real game pages in headless Chrome (docs/tasks/ON3-online-overlay.md).
 //   node web/tools/overlay_test.mjs --case first|meet|own|line [--port 8170] [--wasm out/web_hp] [--mod out/mod_on3] [--log out/overlay_<case>.log] [--shots out/ov]
 // first: one page, the first question, "No", nothing after a reload.  meet: two pages, one ticks "Join when possible", the other is asked, the server makes
-// the room, both get into it, READY, the race runs.  own: one makes a private room, the other needs its letters.  line: one is in a race and is told there.
+// the room, both get into it, READY, the race runs.  cars, carsbox, carscop: the rule for the room's cars (CARRULE).  own: one makes a private room, the other needs its letters.  line: one is in a race and is told there.
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -141,6 +141,58 @@ try {
       if (!/not the code/.test(await b.page.locator('#ov-code p').innerText())) throw new Error('no word about a wrong code');
       for (const l of code) await b.page.keyboard.press('Key' + l, { delay: 60 });
       await line(/ knows the code/, 5, m); await line(/^\[B\].*went ok/, 15, m); say('B is in with the right letters');
+    } finally { clearInterval(wake); }
+  }
+  // CARRULE: the creator's rule for the cars; the other one's list, the car he gets, READY, the race, his own car after the room
+  if (CASE === 'cars') {
+    const yes = { yes: true, join: false, races: false }, env = 'NETTEST_QUITNET=1';
+    const a = await open('A', env, yes); await sleep(3000); const b = await open('B', env, yes);
+    await Promise.all([menu(a), menu(b)]); say('both in the main menu');
+    const wake = setInterval(() => { for (const p of [a, b]) if (!p.busy) void p.page.mouse.move(600 + Math.random() * 30, 700).catch(() => {}); }, 2000);
+    const car = p => p.page.evaluate(() => { const u = new Uint32Array(globalThis.game.memory.buffer), s = u[(u[0x628C70 >> 2] + 0xDC) >> 2]; return [s, u[(0x6C3000 + 0x574 + s * 0x580) >> 2], u[(0x6C3000 + 0x578 + s * 0x580) >> 2]]; });
+    const need = (ok, what) => { if (!ok) throw new Error(what); };
+    const rule = async (n, re) => { const m = mark(); await a.cmd('rule ' + n); const l = await line(new RegExp(`^\\[B\\].*\\[cars\\] rule ${n}: `), 8, m); await sleep(700); const [, id, ready] = await car(b);
+      say(`rule ${n}: ${l.slice(l.indexOf('[cars]') + 7)}; car ${id}, ready ${ready}`); need(!re || re.test(l), `rule ${n}: ${l}`); return [id, ready]; };
+    try {
+      let m = mark(); await a.cmd('go 0'); await line(/^\[A\].*went ok/, 30, m); const id = /game #(\d+)/.exec(await line(/game #\d+/, 5, m))[1];
+      await sleep(800); await a.cmd('car =213'); await sleep(800);
+      m = mark(); await b.cmd('go ' + id); await line(/^\[B\].*went ok/, 30, m); await sleep(1000); await b.cmd('car =82'); await sleep(1200); say(`B has car ${(await car(b))[1]}`);
+      await a.shot('any'); let r = await rule(4, /: 6 cars/); need([152, 157, 166, 213, 215, 216].includes(r[0]), 'car ' + r[0]); await sleep(1500); await a.shot('similar_a'); await b.shot('similar_b');
+      r = await rule(2, /: 1 cars/); need(r[0] === 213, 'car ' + r[0]); r = await rule(10, /: 2 cars/); r = await rule(5); need(r[0] === 82, 'the 356 is not back: ' + r[0]);
+      await rule(3); await rule(1, /: 8\d cars/); await rule(6, /: 3 cars/); await b.press('READY'); await sleep(900); need((await car(b))[2], 'B is not ready');
+      r = await rule(9, /: 3 cars/); need([213, 215, 216].includes(r[0]) && !r[1], `car ${r[0]}, ready ${r[1]}`); await sleep(1500); await b.shot('group_b'); await a.shot('group_a');
+      await a.cmd('car #213'); await sleep(900); need((await car(a))[1] === 213, 'the tuned 959 is in a list without tuning'); await rule(3); await a.cmd('car #213'); await line(/the creator's .*959 .* tuned/, 5); await sleep(1200);
+      m = mark(); await a.cmd('rule 2'); await line(/^\[A\].*no row "same car"/, 5, m); say('tuned: ' + lines.filter(l => /^\[B\].*server: cars/.test(l)).at(-1).slice(12)); await a.shot('tuned_a'); await rule(9, /: 3 cars/);
+      await b.press('READY'); await sleep(1200); m = mark(); await a.at(355, 468); await line(/race start/, 8, m); await line(/^\[A\].*at net/, 40, m); await line(/^\[B\].*at net/, 40, m); await sleep(1000);
+      say('the race runs'); for (const l of lines.slice(m).filter(l => /slot \d.*car|racers:/.test(l)).slice(0, 10)) say(l.slice(0, 160));
+      m = mark(); await b.cmd('quit'); await line(/^\[B\].*at room joingame/, 45, m); await sleep(1500); say('B is back in the room: ' + lines.slice(m).filter(l => /^\[B\].*\[cars\] rule/.test(l)).join(' | ').slice(12) + ` car ${(await car(b))[1]}`);
+      await b.shot('after_b'); m = mark(); await b.at(60, 467); await line(/^\[B\].*\[cars\] rule 0: /, 10, m); await sleep(1200);
+      const l = lines.slice(m).filter(l => /^\[B\].*\[(cars|lastcar)\]/.test(l)).at(-1); say(l.slice(0, 200)); need(/356 1500 Super Cabriolet/.test(l), 'the 356 is not back after the room');
+    } finally { clearInterval(wake); }
+  }
+  // the box itself with the mouse, and the rule after the creator's race
+  if (CASE === 'carsbox') {
+    const a = await open('A', 'NETTEST_QUITNET=1', { yes: true, join: false, races: false }); await menu(a);
+    const wake = setInterval(() => { if (!a.busy) void a.page.mouse.move(600 + Math.random() * 30, 700).catch(() => {}); }, 2000);
+    try {
+      let m = mark(); await a.cmd('go 0'); await line(/^\[A\].*went ok/, 30, m); await sleep(1000);
+      a.busy = true; m = mark(); await a.at(152, 140); a.busy = true; await sleep(900); await a.shot('list'); await a.at(80, +arg('row', '250')); await line(/^\[A\].*-> cars rule/, 5, m); a.busy = false; await sleep(1800); await a.shot('picked');
+      const sent = lines.filter(l => /-> cars rule/.test(l)).at(-1); say(sent.slice(sent.indexOf('cars rule')));
+      m = mark(); await a.at(355, 468); await line(/^\[A\].*at net/, 45, m); await sleep(1000); await a.cmd('quit'); await line(/^\[A\].*at room creategame/, 45, m); await sleep(3000); await a.shot('back');
+      const l = lines.slice(m).filter(l => /-> cars rule|server: cars|\[cars\] rule/.test(l)); for (const x of l) say(x.slice(0, 200)); if (l.some(x => /rule=0/.test(x))) throw new Error('the rule is gone after the race');
+    } finally { clearInterval(wake); }
+  }
+  // police cars under a rule: in a hot pursuit only
+  if (CASE === 'carscop') {
+    const a = await open('A', 'NETTEST_QUITNET=1', { yes: true, join: false, races: false }); await menu(a);
+    const wake = setInterval(() => { if (!a.busy) void a.page.mouse.move(600 + Math.random() * 30, 700).catch(() => {}); }, 2000), mode = async y => { a.busy = true; await a.at(566, 98); a.busy = true; await sleep(900); await a.shot('modes'); await a.at(480, y); a.busy = false; };
+    try {
+      let m = mark(); await a.cmd('go 0'); await line(/^\[A\].*went ok/, 30, m); await sleep(1000);
+      await sleep(5000);                                  // a room of the overlay's sets its own mode for so long (pu_online.c G_SET)
+      m = mark(); await a.cmd('rule 8'); say((await line(/^\[A\].*\[cars\] rule 8: 2 cars/, 6, m)).slice(12)); await sleep(700);
+      m = mark(); await mode(+arg('row', '142')); say((await line(/^\[A\].*\[cars\] rule 8: 8 cars/, 8, m)).slice(12)); await sleep(500);
+      m = mark(); await a.cmd('car =219'); await line(/has car 219/, 5, m); await sleep(1500); await a.shot('cop'); if (lines.slice(m).some(l => /-> cars moved/.test(l))) throw new Error('the police car was taken away');
+      m = mark(); await mode(114); say((await line(/^\[A\].*\[cars\] rule 8: 2 cars/, 8, m)).slice(12));
     } finally { clearInterval(wake); }
   }
   if (CASE === 'line') {

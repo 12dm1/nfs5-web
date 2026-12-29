@@ -29,7 +29,7 @@ export interface LanStats {
 
 // Raise it with every change of what the games say to each other (car states, police, pursuit, setup records): the server
 // keeps pages with different numbers out of one race (netgather.mjs formatOf).
-const LAN_PROTO = 1;            // raised together with web/online/netgather.mjs FORMAT when a race's messages change: older pages then have to be reloaded
+const LAN_PROTO = 2;            // raised together with web/online/netgather.mjs FORMAT when a race's messages change: older pages then have to be reloaded
 declare const __BUILD__: string | undefined;
 
 /** server: a remote online server's wss:// address (a development server's ?lan= test parameter, main.ts), else this site's */

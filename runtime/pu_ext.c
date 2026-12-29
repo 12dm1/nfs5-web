@@ -116,11 +116,13 @@ void sub_004e06d0(CPU *restrict c){
       uint32_t pu_lobby_string(uint32_t id);           /* HPNET1: the online lobby's list (runtime/pu_lobby.c) */
       uint32_t pu_daytime_string(uint32_t id);         /* TOD1: the time of day (runtime/pu_daytime.c) */
       uint32_t pu_online_string(uint32_t id);          /* ON3: the online overlay's questions (runtime/pu_online.c) */
+      uint32_t pu_carrule_string(uint32_t id);         /* CARRULE: a room's cars (runtime/pu_carrule.c) */
       uint32_t t = pur_string(c, id);
       if (!t) t = pu_demo_string(id);
       if (!t) t = pu_lobby_string(id);
       if (!t) t = pu_daytime_string(id);
       if (!t) t = pu_online_string(id);
+      if (!t) t = pu_carrule_string(id);
       if (!t) t = pu_wing_string(id);
       if (t){ c->eax = t; POP32(c->eip); return; } }
     if (id >= RACE_MODE_ID && id <= RACE_MODE_BOX){ c->eax = g_race_mode_text[id - RACE_MODE_ID]; POP32(c->eip); return; }

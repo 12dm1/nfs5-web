@@ -9,6 +9,7 @@
 //   ng.tick()                      once a second: keepalives, resends, timeouts
 import fs from 'node:fs';
 import { loadTournaments, onlineEvents, createTournament } from './tournament.mjs';
+import { allowed, ruleLine, ruleText, RULES } from './carrules.mjs';
 
 export function createNetGather({ transmit, ctlSend = () => {}, log = console.log, carFile = '', carsJson = '', trnFile = '', verbose = false,
                                   personaFor = (key, typed) => typed, closeTab = () => {},
@@ -356,7 +357,7 @@ try {
     for (let k = 0; k < Math.min(data.readInt16LE(o + 0x3e6), 19); k++) colours.push(data.readInt32BE(o + 0x3ec + 16 * k));
     carNames.set(id, { name: data.toString('latin1', o + 2, end < 0 ? o + 2 : end),
                        model: data.toString('latin1', o + 0x7f, mEnd < 0 ? o + 0x7f : mEnd),
-                       kind: data.readInt16LE(o + 0x1f4), colours });
+                       kind: data.readInt16LE(o + 0x1f4), colours, family: cstr(data, o + 0x115, 50), sold: data.readInt16LE(o + 0x204) });
   }
   log(`car table: ${carNames.size} cars`);
 } catch (e) { log(`car table: ${e.message}`); }
@@ -376,6 +377,9 @@ try {
   carLadder = JSON.parse(fs.readFileSync(carsJson, 'utf8'));
   log(`car ladder: ${carLadder.length} cars ${carLadder[0].stock}..${carLadder[carLadder.length - 1].stock}`);
 } catch (e) { log(`car ladder: ${e.message}`); }
+// CARRULE: the racers of the online list (004F3E40: +204h = 3 are the used cars tuned before the sale) for carrules.mjs
+const ruleCars = carLadder.filter(c => (c2 => c2 && c2.kind === 0 && c2.sold !== 3)(carNames.get(c.id)))
+  .map(c => ({ id: c.id, name: carNames.get(c.id).name, kind: carNames.get(c.id).family, stock: c.stock, tuned: c.tuned }));
 function carIndexOf(id) { const c = carLadder.find(x => x.id === id); return c ? c.stock : null; }
 // The police cars are not in the ladder: the racer each one is built on (Cop 930, 356 B, 993 Turbo; plain and German).
 const POLICE_AS = new Map([[131, 209], [211, 209], [217, 113], [218, 113], [219, 157], [220, 157]]);
@@ -409,10 +413,18 @@ function assignBotCars(g) {
   if (!values.length) values = mine.map(id => carIndexOf(POLICE_AS.get(id))).filter(v => v !== null);
   const ref = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
   if (ref === null) return;
-  const seen = new Set(), pool = [];
+  const seen = new Set(), pool = [], only = botCars(g);
   for (const c of carLadder) {
-    if (mine.includes(c.id) || seen.has(c.name) || !haveCar(carNames.get(c.id)?.model || '')) continue;
+    if ((!only && mine.includes(c.id)) || (only && !only.has(c.id)) || seen.has(c.name) || !haveCar(carNames.get(c.id)?.model || '')) continue;
     seen.add(c.name); pool.push(c);
+  }
+  // a rule for the room's cars (CARRULE): the players' own cars come last, and a short list is gone through again
+  if (only && pool.length) {
+    pool.sort((a, b) => mine.includes(a.id) - mine.includes(b.id) || Math.abs(a.stock - ref) - Math.abs(b.stock - ref));
+    let changed = 0;
+    bots.forEach((b, i) => { const c = pool[i % pool.length]; if (b.carId !== c.id) { setBotCar(g, b, c.id); ++changed; } });
+    if (changed) log(`  game #${g.id}: bot cars by the room's rule: ${bots.map(b => carNames.get(b.carId)?.name).join(', ')}`);
+    return;
   }
   pool.sort((a, b) => Math.abs(a.stock - ref) - Math.abs(b.stock - ref));
   // Stable: the nearest cars in ladder order, so nothing is re-sent while the
@@ -421,6 +433,47 @@ function assignBotCars(g) {
   let changed = 0;
   bots.forEach((b, i) => { if (picked[i] && b.carId !== picked[i].id) { setBotCar(g, b, picked[i].id); ++changed; } });
   if (changed) log(`  game #${g.id}: bot cars around ${ref.toFixed(0)}: ${picked.map(c => c.name).join(', ')}`);
+}
+// ---- CARRULE: which cars the room allows (carrules.mjs; the creator's box, runtime/pu_carrule.c) ----
+// g.cars = { rule, ref: the creator's car { id, ix, stock }, at: the last change, say: when the chat is told, line }
+function ruleRef(g) {                       // a police car stands for the racer it is built on
+  const { id, ix, stock } = g.cars.ref, as = POLICE_AS.get(id);
+  return as || stock ? { id: as || id, ix: carIndexOf(as || id) || ix, stock: true } : { id, ix, stock };      // the server's own table for a car without tuning
+}
+const ruleFor = (g, own) => (g.cars && ruleCars.length ? allowed(g.cars.rule, ruleRef(g), ruleCars, own) : null);
+const botCars = g => { const a = ruleFor(g, false); return a ? new Set(Array.isArray(a.ids) ? a.ids : ruleCars.map(c => c.id)) : null; };
+function tellCars(g, m) {
+  if (g.cars && !isBot(m) && !m.away && m.rinfo) ctlSend(m.rinfo, ruleLine(g.cars.rule, ruleFor(g, m === g.host), g.raceMode === RACE_MODE_PURSUIT));
+}
+function rulesChanged(g) {
+  if (!g.cars) return;
+  const line = ruleLine(g.cars.rule, ruleFor(g, false), g.raceMode === RACE_MODE_PURSUIT);
+  if (line === g.cars.line) return;
+  const first = !g.cars.line && !g.cars.rule;
+  g.cars.line = line;
+  if (first) return;
+  g.cars.at = Date.now(); g.cars.say = Date.now() + 1200;      // the creator may go through the rows
+  for (const m of humans(g)) tellCars(g, m);
+  syncBots(g);
+}
+function carsControl(c, g, text) {
+  const moved = /^cars moved (\d{1,5})$/.exec(text);          // a player's game had to take another car
+  if (moved) {
+    if (g && !g.waiting && g.cars && within(c, 'chat')) chatTo(g, c, `Your car is not allowed in this room. You have the ${carNames.get(+moved[1])?.name || 'nearest one'} now.`);
+    return true;
+  }
+  const m = /^cars rule=(\d{1,2}) id=(\d{1,5}) ix=(\d{1,4}(?:\.\d+)?) stock=([01])$/.exec(text);
+  if (!m) return false;
+  if (!g || g.host !== c || g.waiting || +m[1] >= RULES) return true;
+  g.cars = { at: 0, say: 0, line: '', ...g.cars, rule: +m[1], ref: { id: +m[2], ix: +m[3], stock: m[4] === '1' } };
+  log(`  game #${g.id}: cars: rule ${g.cars.rule}, the creator's ${carNames.get(+m[2])?.name || m[2]} ${m[3]}${m[4] === '1' ? '' : ' tuned'}`);
+  rulesChanged(g);
+  return true;
+}
+function sayCars(g, now) {
+  if (!g.cars || !g.cars.say || now < g.cars.say) return;
+  g.cars.say = 0;
+  if (!g.racing) gameChat(g, ruleText(g.cars.rule, carNames.get(ruleRef(g).id)?.name || 'car of its creator', ruleFor(g, false)));
 }
 function setBotCar(g, b, carId) {
   b.carId = carId;
@@ -505,7 +558,7 @@ const OLD_PAGE = 'The game was updated. Please reload the page (F5) to join.';
 // The format of this server's own pages (web/src/net/lan.ts LAN_PROTO, raised together). User 2026-12-25: a page left open over a deploy
 // has to be reloaded before it plays online. Nothing on the server can reload it, so its list of games is one line that asks for it, the
 // chat says it again, and it neither creates nor joins. A PC in the lobby (no tab) is not meant.
-const FORMAT = 1;
+const FORMAT = 2;
 const oldPage = c => !!c.rinfo.tab && formatOf(c) < FORMAT;
 const RELOAD_NAME = 'New version: reload page', RELOAD_TEXT = 'The game was updated. Please reload the page (F5) to play online.', RELOAD_EVERY = 20000;
 function reloadEntry() {
@@ -663,6 +716,7 @@ function onAppMessage(c, data) {
             g.raceMode = v;
             log(`  game #${g.id}: race mode -> ${RACE_MODES[v] || v}`);
             careerMode(g);
+            rulesChanged(g);           // police cars are for a pursuit only
             syncBots(g);
             broadcastGame(g);
           }
@@ -935,6 +989,7 @@ function welcomeBack(c, g) {
     else list.push(r.bytes);
   }
   for (const b of list) sendReliable(c, Buffer.concat([Buffer.from([0xbc, 0, 0, 0]), b]));
+  tellCars(g, c);
   log(`  game #${g.id}: ${c.account} is back in the menu (${list.length} records)`);
 }
 // Host tick 0048B6B0: the ring advances only after C5 and once every racer
@@ -1119,6 +1174,7 @@ function control(c, text) {
   log(`  control <- ${c.account}: ${text}`);
   const g = c.game;
   if (g && text.startsWith('chat ')) { chatCommand(c, text.slice(5).trim()); return; }   // tests: a chat command
+  if (carsControl(c, g, text)) return;
   if (match && match.control(c, g, text)) return;
   if (!g || g.host !== c) return;
   if (text === 'hello' && g.tournament) { careerNext(g); return; }
@@ -1221,6 +1277,7 @@ function joinGame(c, g) {
   if (g.host) ctlSend(g.host.rinfo, `humans ${humans(g).length}`);
   broadcastGame(g);
   rebuildBots(g);
+  if (g.host !== c && g.cars && g.cars.rule) { tellCars(g, c); chatTo(g, c, ruleText(g.cars.rule, carNames.get(ruleRef(g).id)?.name || 'car of its creator', ruleFor(g, false))); }
   if (match && g.host !== c) match.joined(c, g);
 }
 // Host side of leaving (0048BDA0): B1 slot to everyone else, B2 0xFFFFFE "" to the leaver.
@@ -1404,7 +1461,7 @@ function raceWatch(g) {
 // Host keepalive: the client answers '*' and drops a silent host.
 function tick() {
   const now = Date.now();
-  for (const g of games.values()) guarded(`game #${g.id}`, () => { loadingWatch(g, now); if (g.botsDue) { g.botsDue = false; syncBots(g); } });
+  for (const g of games.values()) guarded(`game #${g.id}`, () => { loadingWatch(g, now); sayCars(g, now); if (g.botsDue) { g.botsDue = false; syncBots(g); } });
   for (const [key, c] of [...clients]) guarded(`the tick of ${c.account}`, () => {
     if (now - c.lastSeen > patience(c)) { dropClient(key, c, 'timed out'); return; }
     if (c.game && c.game.racing && !c.game.startTick && games.get(c.game.id) !== c.game && now - c.activeAt > HANGS_MS) { dropClient(key, c, 'hangs in the loading'); return; }

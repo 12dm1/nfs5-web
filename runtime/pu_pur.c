@@ -441,7 +441,8 @@ void pur_net_flags(CPU *c, uint32_t buf){ int f = -1; NET_CALL(f = pur_net_own_f
 /* N1 cop cars (runtime/ext/pur_cop_cars.cpp): 004F3E40 rebuilds the car lists, then the police cars join the catalogue */
 void pu_career_records(void);      /* runtime/pu_career.c */
 void pu_lastcar_lists(CPU *c);
-void sub_004f3e40(CPU *restrict c){ pu_career_records(); sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); pu_lastcar_lists(c); }
+void pu_carrule_lists(CPU *c);
+void sub_004f3e40(CPU *restrict c){ pu_career_records(); sub_004f3e40_orig(c); NET_CALL(pur_cop_cars_add()); pu_carrule_lists(c); pu_lastcar_lists(c); }
 /* 004F4450(id): is this car installed? A police car is (stock searches 006919F0, which holds none) */
 void sub_004f4450(CPU *restrict c){
     const int id = (int)ARG(0);

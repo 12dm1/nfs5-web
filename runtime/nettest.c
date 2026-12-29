@@ -158,6 +158,8 @@ void pu_fe_navigate(CPU *c, uint32_t fe, const char *screen, int layer){ navigat
 void pu_fe_string(CPU *c, const char *acc, const char *text){ set_string(c, acc, text); }
 void pu_online_tick(CPU *c, uint32_t fe, uint32_t vt);
 int pu_online_control(const char *line);
+int pu_carrule_control(const char *line);
+void pu_carrule_tick(CPU *c, uint32_t fe, uint32_t vt);
 /* 0 not started, 1 profile, 2 multiplayer, 3 login, 4 servers, 5 lobby, 6 done */
 static int g_on, g_on_step; static double g_on_t;
 static void on_go(int s, const char *why){ g_on = s; g_on_step = 0; g_on_t = now_s(); LOG("online step %d (%s), status %d", s, why, cint(0x24)); }
@@ -328,7 +330,7 @@ static void career_tick(CPU *c, uint32_t fe, uint32_t vt){
         else if (!strcmp(m, "over")) g_dir[0] = 0;
         else if (!strncmp(m, "humans ", 7)) g_humans = atoi(m + 7);
         else if (!strncmp(m, "career ", 7)) career_apply(c, m);
-        else if (!pu_online_control(m)) pu_lobby_control(m);
+        else if (!pu_carrule_control(m) && !pu_online_control(m)) pu_lobby_control(m);
     }
     if (vt != VT_CREATE || cint(0xDC) != 0 || !g_dir[0]) return;          /* the creator, on its create screen */
     const uint32_t tick = MR32(SIMTICK);
@@ -832,6 +834,7 @@ void nettest_hook(CPU *c, uint32_t ip){
             g_busy = 1; online_auto(c);
             const uint32_t fe = c->ecx, obj = fe ? MR32(fe + 0xE0u) : 0;
             pu_online_tick(c, fe, obj ? MR32(obj) : 0);        /* ON3 */
+            pu_carrule_tick(c, fe, obj ? MR32(obj) : 0);       /* CARRULE */
             g_busy = 0;
         }
         if (!g_role) return; }

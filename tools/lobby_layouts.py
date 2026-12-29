@@ -5,8 +5,10 @@ Reads the stock layouts from the game folder and writes the changed ones into th
     python tools/lobby_layouts.py --game M:/Games/nfs5_clean --out out/mod
 
 creategame.lay: a "damage" box on the right under MODE, where the left side has "eject player" (settingsMP.lay's own box).
+  A "cars" box on the left under "eject player" (CARRULE, runtime/pu_carrule.c).
 settingsMP.lay: its damage box is hidden, the setting is in one place; "private lobby" is where it was (ON3, runtime/pu_online.c).
-joingame.lay: a line "damage:" under "mode:" in the joiner's list of the race's settings (runtime/pu_lobby.c has the text)."""
+joingame.lay: a line "damage:" under "mode:" in the joiner's list of the race's settings (runtime/pu_lobby.c has the text),
+  "cars:" above it (CARRULE)."""
 import argparse, os, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -40,6 +42,10 @@ def build(game, out):
     box = list(damage)
     for k, v in {'pos': '456,110', 'stemleftheight': '15', 'width': '152', 'selectionboxwidth': '152', 'glintybox': '1'}.items(): put(box, k, v)
     add(create, box, mode)
+    cars = list(find(create, 'stringID', '11614'))                                     # the creator's own car box: its stem is on the right
+    for k, v in {'pos': '8,131', 'stemrightheight': '21', 'width': '152', 'selectionboxwidth': '152', 'accessor': 'Comms.CarRule',
+                 'stringID': '30171', 'helptext': '30172'}.items(): put(cars, k, v)
+    add(create, cars, find(create, 'stringID', '11608'))
     replace(os.path.join(dst, 'creategame.lay'), create)
 
     private = list(damage)
@@ -54,9 +60,13 @@ def build(game, out):
     put(v2, 'accessor', 'Comms.Data(TRACKTRAFFIC)'); put(l2, 'stringID', '30195')
     put(value, 'pos', '277,109'); put(label, 'pos', '270,109')                          # "mode:" is short: the settings button's stem is there
     add(join, v2, value); add(join, l2, label)
-    for s in join:                                                      # the light strips behind the lines: one line more
+    v3, l3 = list(value), list(label)
+    put(v3, 'accessor', 'Comms.Data(CARRULE)'); put(l3, 'stringID', '30173')
+    put(v3, 'pos', '277,97'); put(l3, 'pos', '270,97')
+    add(join, v3, value); add(join, l3, label)
+    for s in join:                                                      # the light strips behind the lines: two lines more
         if get(s, 'id') == 'NFS5.GOURAUDBOX' and get(s, 'pos') in ('273,120', '60,120'):
-            put(s, 'pos', get(s, 'pos').replace(',120', ',108')); put(s, 'size', get(s, 'size').replace(',48', ',60'))
+            put(s, 'pos', get(s, 'pos').replace(',120', ',96')); put(s, 'size', get(s, 'size').replace(',48', ',72'))
     replace(os.path.join(dst, 'joingame.lay'), join)
     return ['creategame.lay', 'settingsMP.lay', 'joingame.lay']
 

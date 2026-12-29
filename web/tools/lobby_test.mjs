@@ -147,7 +147,7 @@ function world() {
   }
   /** a page with the overlay on; me: what differs from somebody in the main menu who only said yes */
   function page(name, me = {}) {
-    const t = { vip: vips++, proto: 1, inbox: [], me: { yes: true, join: false, ask: true, races: true, act: true, hid: false, where: 'menu', name, id: vips.toString(16).padStart(16, '0'), ...me } };
+    const t = { vip: vips++, proto: 2, inbox: [], me: { yes: true, join: false, ask: true, races: true, act: true, hid: false, where: 'menu', name, id: vips.toString(16).padStart(16, '0'), ...me } };
     t.is = v => { Object.assign(t.me, v); match.message(t, { t: 'me', ...t.me }); };
     t.last = kind => t.inbox.filter(v => v.t === kind).at(-1);
     t.answer = a => match.message(t, { t: 'ans', id: t.last('offer').id, a });
@@ -577,7 +577,7 @@ test('a tournament race counts when the last player is back', w => {
 });
 
 test('a page from before the update is asked to reload', w => {
-  const h = w.client('h', { proto: 1 }), g = h.create(PVE), old = w.client('old', { proto: 0 }), n = w.client('n', { proto: 1 });
+  const h = w.client('h', { proto: 2 }), g = h.create(PVE), old = w.client('old', { proto: 0 }), n = w.client('n', { proto: 2 });
   same(n.games.size, 1, 'games in the new page\'s list'); check(n.games.has(g.id), 'the new page does not see the game');
   same(old.games.size, 1, 'lines in the old page\'s list'); check(!old.games.has(g.id), 'the old page sees the game');
   check(/reload the page/.test(old.chat.join(' ')), 'the old page is not told');
@@ -799,6 +799,57 @@ test('say: the operator\'s line goes to the rooms that are not racing', w => {
 test('overlay: a restart keeps what a room is', w => {
   const host = w.page('Host', { where: 'room' }), h = w.client('Host', host), g = h.create(PVE, RACER);
   w.ng.control(h.obj(), 'private 1'); const v = structuredClone(g.m); same(v.priv, true, 'private'); same(v.code.length, 2, 'code');
+});
+
+// ---- CARRULE: the cars a room allows (web/online/carrules.mjs) ----
+const rules = (w, c) => w.ctl.filter(([p, l]) => p === c.port && l.startsWith('cars ')).map(x => x[1]);
+const idsOf = l => (/ids=([\d,]+)/.exec(l) || ['', ''])[1].split(',').filter(Boolean).map(Number);
+const setRule = (w, c, rule, id, ix, stock = 1) => w.ng.control(c.obj(), `cars rule=${rule} id=${id} ix=${ix} stock=${stock}`);
+
+test('cars: a 959 has two cars above it and three below', w => {
+  const h = w.client('h', w.page('h')), g = h.create(PVE, 213), j = w.client('j', w.page('j')); j.enter(g, 82);
+  setRule(w, h, 4, 213, 307);
+  const l = rules(w, j).at(-1); same(idsOf(l).sort((a, b) => a - b).join(), '152,157,166,213,215,216', 'cars'); check(/own=- plus=-/.test(l), l);
+  check(/ids=\* own=\*/.test(rules(w, h).at(-1)), 'the creator picks among fewer cars: ' + rules(w, h).at(-1));
+  const ok = new Set([152, 157, 166, 213, 215, 216]);
+  for (const b of w.bots(g)) check(ok.has(h.car(b.gameSlot)), `bot ${b.gameSlot} drives ${h.car(b.gameSlot)}`);
+  same(j.chat.filter(t => /^.*Cars in this room/.test(t)).length, 0, 'chat before the rows stood still'); later(2000, () => w.ng.tick()); w.settle();
+  same(j.chat.filter(t => /similar to the .*959.*no tuning/.test(t)).length, 1, 'chat: ' + j.chat.slice(-2).join(' | '));
+});
+
+test('cars: a 356 has about fifteen, a GT1 the Moby Dick and the tuned Turbos', w => {
+  const h = w.client('h', w.page('h')), g = h.create(PVE, 82), j = w.client('j', w.page('j')); j.enter(g, 82);
+  for (const [id, ix] of [[82, 115], [109, 104], [100, 112]]) { setRule(w, h, 3, id, ix); const n = idsOf(rules(w, j).at(-1)).length; check(n >= 14 && n <= 24, `${n} cars for ${id}`); }
+  setRule(w, h, 3, 170, 494); let l = rules(w, j).at(-1);
+  same(idsOf(l).sort((a, b) => a - b).join(), '169,170', 'cars for a GT1'); check(/plus=157:39\d\.\d,166:3[79]\d/.test(l) || /plus=166:3\d\d\.\d,157:3\d\d/.test(l) || /plus=157:3\d\d\.\d,166:3\d\d/.test(l), l);
+  setRule(w, h, 4, 170, 494); check(/plus=-/.test(rules(w, j).at(-1)), 'tuned Turbos under "no tuning"');
+  setRule(w, h, 3, 157, 412, 0); l = rules(w, j).at(-1); check(idsOf(l).includes(170) && idsOf(l).includes(169), 'a 993 Turbo with full tuning: ' + l);
+});
+
+test('cars: the groups, the same car, no tuning', w => {
+  const h = w.client('h', w.page('h')), g = h.create(PVE, 213), j = w.client('j', w.page('j')); j.enter(g, 82);
+  for (const [rule, want] of [[6, '127,128,129'], [7, '138,140,141,184,185'], [8, '157,166'], [9, '213,215,216'], [10, '169,170']]) {
+    setRule(w, h, rule, 213, 307); same(idsOf(rules(w, j).at(-1)).sort((a, b) => a - b).join(), want, 'rule ' + rule);
+    same(rules(w, h).at(-1), rules(w, j).at(-1), 'the creator\'s own line');
+    for (const b of w.bots(g)) check(want.split(',').includes(String(h.car(b.gameSlot))), `rule ${rule}: bot ${b.gameSlot} drives ${h.car(b.gameSlot)}`);
+  }
+  setRule(w, h, 5, 213, 307); check(idsOf(rules(w, j).at(-1)).length > 10, 'the 356s: ' + rules(w, j).at(-1));
+  setRule(w, h, 2, 213, 307); same(idsOf(rules(w, j).at(-1)).join(), '213', 'same car'); check(/ids=\* own=-/.test(rules(w, h).at(-1)), rules(w, h).at(-1));
+  setRule(w, h, 1, 213, 307); check(/ids=\* own=- plus=-/.test(rules(w, j).at(-1)), rules(w, j).at(-1));
+  setRule(w, h, 0, 213, 307); same(rules(w, j).at(-1), 'cars rule=0', 'any car');
+});
+
+test('cars: a newcomer gets the rule, only the creator sets it, a pursuit allows police cars', w => {
+  const h = w.client('h', w.page('h')), g = h.create(PURSUIT, 213); setRule(w, h, 9, 213, 307); check(/police=1/.test(rules(w, h).at(-1) || ''), 'no police cars in a pursuit');
+  const j = w.client('j', w.page('j')); j.enter(g, 213); same(idsOf(rules(w, j).at(-1)).length, 3, 'cars of the newcomer'); check(j.chat.some(t => /only the 959/.test(t)), 'the newcomer is not told');
+  setRule(w, j, 1, 213, 307); same(g.cars.rule, 9, 'the rule after a player\'s line');
+  h.set(MODE, null, PVE); check(/police=0/.test(rules(w, j).at(-1)), 'police cars without a pursuit');
+  w.ng.control(j.obj(), 'cars moved 213'); check(j.chat.some(t => /not allowed in this room.*959/.test(t)), 'the player is not told');
+});
+
+test('cars: a room without a rule is as it was', w => {
+  const h = w.client('h', w.page('h')), g = h.create(PVE, 157), before = w.bots(g).map(b => h.car(b.gameSlot)).join(); setRule(w, h, 0, 157, 290);
+  same(rules(w, h).length, 0, 'lines'); same(w.bots(g).map(b => h.car(b.gameSlot)).join(), before, 'bots'); later(2000, () => w.ng.tick()); w.settle(); same(h.chat.filter(t => /Cars in|Any car/.test(t)).length, 0, 'chat');
 });
 
 let failed = 0;

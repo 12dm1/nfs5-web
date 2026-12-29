@@ -47,6 +47,7 @@ static char g_name[40]; static Car *g_last;      /* the profile in use */
 static int g_restore = 1, g_sub;                 /* the row is to be put back; it is a stand-in, not the player's choice */
 static int g_row, g_count, g_colour_due;
 static uint32_t g_colour_want;
+static int g_again;                              /* the list has other cars: the same row is another one */
 static int g_busy;                               /* the row is being put back */
 static int g_save;                               /* the profile has a new part: it is to be saved */
 static int g_dirty; static double g_dirty_t;
@@ -129,11 +130,13 @@ static uint32_t row_rec(const List *l, int row){
 }
 static int row_id(const List *l, int row){ const uint32_t r = row_rec(l, row); return r ? MR16(r) : 0; }
 static int here(CPU *c, int id){ const uint32_t a = (uint32_t)id; return (pu_guest_call(c, 0x004F4450u, 0, &a, 1) & 0xFFu) != 0; }
-/* which one of the garage's cars of its kind a row is, -1: a car of the list */
+/* which one of the garage's cars of its kind a row is, -1: a car of the list.  Counted in the whole garage: an online room's rule
+ * (pu_carrule.c) may leave a part of it in the list */
 static int row_own(const List *l, int row){
-    if (row >= l->n_own) return -1;
+    if (row < 0 || row >= l->n_own) return -1;
+    const uint32_t car = MR32(l->own_first + 4u * (uint32_t)row), v = MR32(0x00691DFCu);
     int k = 0;
-    for (int i = 0; i < row; i++) k += row_id(l, i) == row_id(l, row);
+    for (uint32_t p = v ? MR32(v) : 0; p && p < MR32(v + 4u) && MR32(p) != car; p += 4u) k += MR32(p) && MR16(MR32(p) + 4u) == row_id(l, row);
     return k;
 }
 static uint32_t record(int id){
@@ -147,9 +150,9 @@ static float strength(uint32_t rec){
 /* the row of a car: itself, else the nearest there is */
 static int row_for(CPU *c, const List *l, int id, int own, const char **how){
     const int n = l->n_own + l->n_gen;
-    int mine = -1, k = 0;
+    int mine = -1;
     *how = "";
-    for (int i = 0; i < l->n_own; i++) if (row_id(l, i) == id){ if (k == own || mine < 0) mine = i; k++; }
+    for (int i = 0; i < l->n_own; i++) if (row_id(l, i) == id && (mine < 0 || row_own(l, i) == own)) mine = i;
     if (own >= 0 && mine >= 0 && here(c, id)) return mine;
     for (int i = l->n_own; i < n; i++) if (row_id(l, i) == id && here(c, id)) return i;
     if (mine >= 0 && here(c, id)) return mine;
@@ -214,7 +217,7 @@ static int put_back(CPU *c){
     const int row = row_for(c, &l, id, own, &how), was = (int)MR32(l.acc + 0x18u);
     if (row < 0){ fprintf(stderr, "[lastcar] car %d is not in this version\n", id); return 0; }
     if (demo) demo_lid(c, &l, row);
-    if (row != was){
+    if (row != was || g_again){
         const uint32_t a = (uint32_t)row;
         if (row < l.n_own && l.own){ if (g_own_put < 0) g_own_was = (int)MR32(l.own + 0x18u); g_own_put = row; }
         g_busy = 1; vcall(c, l.acc, 0x2C, &a, 1); g_busy = 0;
@@ -279,6 +282,15 @@ void pu_lastcar_lists(CPU *c){
     c->eax = eax; c->ecx = ecx; c->edx = edx; c->eip = eip;
 }
 
+/* a room's rule has changed the list (pu_carrule.c): the player's car, or the nearest one there is */
+void pu_lastcar_again(CPU *c){
+    const int type = race_type(c);
+    g_restore = 1;
+    g_again = 1;
+    if (on() && type >= 0 && type <= 3 && same_profile()) put_back(c);
+    g_again = 0;
+}
+
 /* the frontend's tick */
 void pu_lastcar_tick(CPU *c){
     if (!on() || !MR32(0x0065B3A8u)) return;
@@ -318,7 +330,7 @@ void pu_lastcar_tick(CPU *c){
     c->eax = eax; c->ecx = ecx; c->edx = edx; c->eip = eip;
 }
 
-/* a test picks a car (web/tools/lastcar_test.mjs): "#<id>" or a part of its name; "paint <argb>": its colour */
+/* a test picks a car (web/tools/lastcar_test.mjs): "#<id>", "=<id>" not of the garage, or a part of its name; "paint <argb>": its colour */
 void pu_lastcar_pick(CPU *c, const char *want){
     List l;
     if (!list_get(c, &l, 1)) return;
@@ -332,7 +344,7 @@ void pu_lastcar_pick(CPU *c, const char *want){
     }
     for (int i = 0; i < l.n_own + l.n_gen; i++){
         const uint32_t r = row_rec(&l, i), a = (uint32_t)i;
-        if (!r || (*want == '#' ? MR16(r) != atoi(want + 1) : !strstr((const char *)g_mem + r + 2u, want))) continue;
+        if (!r || (*want == '=' && i < l.n_own) || (*want == '#' || *want == '=' ? MR16(r) != atoi(want + 1) : !strstr((const char *)g_mem + r + 2u, want))) continue;
         vcall(c, l.acc, 0x2C, &a, 1);
         return;
     }

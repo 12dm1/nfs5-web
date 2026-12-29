@@ -332,6 +332,7 @@ static void lines(CPU *c, int race){
     while (from_page(l)){
         if (!strcmp(l, "quit")) g_quit = race == 1 || getenv("NETTEST_QUITNET");   /* the test leaves online races, too */
         else if (!strncmp(l, "car ", 4) && getenv("NETTEST_QUITNET")){ void pu_lastcar_pick(CPU *, const char *); pu_lastcar_pick(c, l + 4); }      /* a test's */
+        else if (!strncmp(l, "rule ", 5) && getenv("NETTEST_QUITNET")){ void pu_carrule_pick(CPU *, int); pu_carrule_pick(c, atoi(l + 5)); }              /* too */
         else if (!strncmp(l, "go ", 3)){
             if (race == 2){ to_page("went race"); continue; }
             g_go_game = (uint32_t)strtoul(l + 3, NULL, 10); if (strstr(l, " may")) g_may = g_go_game;
